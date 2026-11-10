@@ -167,7 +167,11 @@ public sealed class SweepTests
         var path = LocalMapEvidence.PathFor("map-capture", "fh6-japan-20261107-172313-2c20ee90");
         if (!File.Exists(Path.Combine(path, "session.json"))) Assert.Inconclusive("Local images are unavailable.");
         var session = CaptureSession.Open(path);
-        foreach (var (from, to) in new[] { (36, 322), (418, 436), (67, 69), (111, 113), (221, 224), (277, 280) })
+        (int From, int To)[] pairs = [(36, 322), (418, 436), (67, 69), (111, 113), (221, 224), (277, 280)];
+        if (pairs.SelectMany(pair => new[] { pair.From, pair.To }).Any(index =>
+            !File.Exists(Path.Combine(path, "frames", session.Manifest.Tiles[index].FileName))))
+            Assert.Inconclusive("Required local images are unavailable.");
+        foreach (var (from, to) in pairs)
         {
             using var a = session.Load(session.Manifest.Tiles[from]); using var b = session.Load(session.Manifest.Tiles[to]);
             var result = Vision.Register(a, b); Vision.VerifyPlacement(a, b, result.X, result.Y);
