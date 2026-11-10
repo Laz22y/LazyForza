@@ -3,7 +3,7 @@
 param(
     [ValidateSet('Quick', 'Full', 'Extended')]
     [string]$Suite = 'Quick',
-    [ValidateSet('All', 'Analysis', 'Telemetry', 'Storage', 'Integration', 'EstatePeer')]
+    [ValidateSet('All', 'Analysis', 'Telemetry', 'Storage', 'Integration', 'EstatePeer', 'MapCapture', 'MapVerify')]
     [string]$Project = 'All',
     [string]$Filter,
     [ValidateSet('Debug', 'Release')]

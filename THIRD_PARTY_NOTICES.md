@@ -19,6 +19,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 `DOTNET_LICENSE.txt` 与 `DOTNET_THIRD_PARTY_NOTICES.txt`，内容直接取自用于发布的本机
 .NET SDK，不作修改。
 
+地图显示使用 `SkiaSharp` 和 `SkiaSharp.NativeAssets.Win32` 3.119.4（MIT License），
+项目来源为 https://github.com/mono/SkiaSharp 。发行包提供未经修改的
+`SKIASHARP_LICENSE.txt` 和 `SKIASHARP_THIRD_PARTY_NOTICES.txt`，内容来自该版本的
+官方 NuGet 包，包含 Skia 及其第三方组件的通知。
+
+独立地图采集工具使用 `OpenCvSharp4` 与 `OpenCvSharp4.runtime.win` 4.11.0.20250507
+（Apache-2.0），项目来源为 https://github.com/shimat/opencvsharp 。这些工具依赖
+不随主客户端安装包分发。
+
 自动测试固定使用以下 Microsoft 包：
 
 - `Microsoft.NET.Test.Sdk` 17.14.1；

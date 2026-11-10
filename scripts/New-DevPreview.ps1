@@ -82,6 +82,8 @@ Copy-Item -LiteralPath (Join-Path $repositoryRoot 'THIRD_PARTY_NOTICES.md') `
 $dotnetRoot = Split-Path -Parent (Get-Command dotnet -ErrorAction Stop).Source
 Copy-Item -LiteralPath (Join-Path $dotnetRoot 'LICENSE.txt') -Destination (Join-Path $stagePath 'DOTNET_LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $dotnetRoot 'ThirdPartyNotices.txt') -Destination (Join-Path $stagePath 'DOTNET_THIRD_PARTY_NOTICES.txt')
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'packaging\licenses\SKIASHARP_LICENSE.txt') -Destination $stagePath
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'packaging\licenses\SKIASHARP_THIRD_PARTY_NOTICES.txt') -Destination $stagePath
 
 $buildInfo = @(
     "LazyForza $Version"

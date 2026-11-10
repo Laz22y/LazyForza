@@ -24,6 +24,7 @@ internal sealed record AppAccentColorDefinition(
 
 internal static class AppAccentColors
 {
+    internal static event Action<Color>? Changed;
     private static readonly AppAccentColorDefinition[] AllDefinitions =
     [
         new(AppAccentColor.DefaultBlue, "settings.app.accent.defaultBlue", "默认蓝", Color.FromRgb(32, 184, 207)),
@@ -49,6 +50,7 @@ internal static class AppAccentColors
         ApplyBrush("AccentBrush", color);
         ApplyBrush("AccentSoftBrush", Color.FromArgb(38, color.R, color.G, color.B));
         ApplyBrush("AccentFaintBrush", Color.FromArgb(24, color.R, color.G, color.B));
+        Changed?.Invoke(color);
     }
 
     private static void ApplyBrush(string key, Color color)

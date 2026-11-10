@@ -34,7 +34,7 @@ public sealed record VehicleProfileSummary(
 
 public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStore, IDisposable
 {
-    public const int CurrentSchemaVersion = 16;
+    public const int CurrentSchemaVersion = 17;
     public const int MaxLapsPerTrack = 50;
     public const int MaxEstateStrategySamplesPerTrack = 96;
     public const int MaxEstateStrategySamples = 512;
@@ -934,6 +934,12 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
                 "CREATE TABLE IF NOT EXISTS PendingLapCaptures(Id TEXT PRIMARY KEY,Source TEXT NOT NULL,Payload TEXT NOT NULL);",
                 "UPDATE SchemaVersion SET Version=16;"]);
         }
+
+        if (version < 17)
+            database.ExecuteTransaction([
+                "CREATE TABLE IF NOT EXISTS Footprints(Id TEXT PRIMARY KEY,StartedAt TEXT NOT NULL,EndedAt TEXT NOT NULL,CarOrdinal INTEGER NOT NULL,Payload TEXT NOT NULL);",
+                "CREATE INDEX IF NOT EXISTS IX_Footprints_Time ON Footprints(StartedAt,EndedAt);",
+                "UPDATE SchemaVersion SET Version=17;"]);
 
         if (SchemaVersion != CurrentSchemaVersion) throw new InvalidOperationException("Database schema version is newer than this LazyForza build.");
     }

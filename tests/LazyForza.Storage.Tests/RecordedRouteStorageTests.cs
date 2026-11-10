@@ -25,7 +25,7 @@ public sealed class RecordedRouteStorageTests
             using (var database = new WinSqliteDatabase(path))
                 database.Execute("ALTER TABLE TrackTemplates DROP COLUMN IsRecordOnly; DROP TABLE PendingLapCaptures; UPDATE SchemaVersion SET Version=15;");
             using var migrated = new LazyForzaStore(path);
-            Assert.AreEqual(16, migrated.SchemaVersion);
+            Assert.AreEqual(LazyForzaStore.CurrentSchemaVersion, migrated.SchemaVersion);
             Assert.IsFalse(migrated.LoadTrack(id)!.Value.Track.IsRecordOnly);
             Assert.AreEqual("yes", migrated.GetAppSetting("kept"));
             Assert.HasCount(0, migrated.LoadPendingLapCaptures(null));

@@ -23,6 +23,7 @@ public partial class App : Application
     private ModuleManager? moduleManager;
     private DriftDashboardActivationController? moduleActivation;
     private TelemetryRecorderController? recorder;
+    private FootprintRecorder? footprints;
     private RollingLog? log;
     private ApplicationUpdateManager? updateManager;
     private DiagnosticCaptureService? diagnosticCapture;
@@ -229,6 +230,8 @@ public partial class App : Application
                 lapAnalysis,
                 message => log.Write(message));
             await recorder.InitializeAsync(CancellationToken.None);
+            footprints = new FootprintRecorder(telemetry, store, directories, source.Kind, message => log.Write(message));
+            await footprints.InitializeAsync();
             var windowProfileStore = startupProfileStore;
             if (captureDirectory is not null)
             {
@@ -246,7 +249,8 @@ public partial class App : Application
                 updateManager,
                 diagnosticCapture,
                 moduleActivation,
-                windowProfileStore);
+                windowProfileStore,
+                footprints: footprints);
             MainWindow.Closing += OnMainWindowClosing;
             MainWindow.Show();
             if (associatedFilePath is not null)
@@ -271,7 +275,10 @@ public partial class App : Application
                     captureEstateRaceQa,
                     captureEstateRaceFinishedQa,
                     captureEstateRaceChequeredQa,
-                    e.Args.Contains("--capture-analysis-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null);
+                    e.Args.Contains("--capture-analysis-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null,
+                    e.Args.Contains("--capture-map-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null
+                        ? e.Args.Select((arg, i) => (arg, i)).Where(p => p.arg == "--map-package" && p.i + 1 < e.Args.Length).Select(p => e.Args[p.i + 1]).ToArray() : null,
+                    e.Args.Contains("--capture-map-summary-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null);
             }
             else if (recordSeconds is not null) _ = AutoRecordAndExitAsync(recordSeconds.Value);
         }
@@ -293,6 +300,7 @@ public partial class App : Application
             store.SetAppSetting("overlay.layout", JsonSerializer.Serialize(overlay.CurrentLayout));
         }
 
+        if (footprints is not null) await footprints.DisposeAsync();
         if (recorder is not null) await recorder.DisposeAsync();
         if (moduleManager is not null) await moduleManager.DisposeAsync();
         if (diagnosticCapture is not null) await diagnosticCapture.DisposeAsync();
@@ -374,6 +382,7 @@ public partial class App : Application
             }
         }
         exitRequested = true;
+        if (footprints is not null) { await footprints.DisposeAsync(); footprints = null; }
         Shutdown(exitCode);
     }
 
@@ -613,11 +622,23 @@ public partial class App : Application
         bool captureEstateRaceQa,
         bool captureEstateRaceFinishedQa,
         bool captureEstateRaceChequeredQa,
-        bool captureAnalysisQa = false)
+        bool captureAnalysisQa = false,
+        string[]? mapQaPackages = null,
+        bool captureMapSummaryQa = false)
     {
         try
         {
             await Task.Delay(1800);
+            if (captureMapSummaryQa)
+            {
+                await ((MainWindow)MainWindow).CaptureMapSummaryQaAsync(directory);
+                return;
+            }
+            if (mapQaPackages is not null)
+            {
+                await ((MainWindow)MainWindow).CaptureMapQaAsync(directory, mapQaPackages);
+                return;
+            }
             if (captureAnalysisQa)
             {
                 await ((MainWindow)MainWindow).CaptureAnalysisQaAsync(directory);

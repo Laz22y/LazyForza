@@ -1,5 +1,9 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:LazyForza.App">
+    <Style TargetType="Border">
+        <Setter Property="local:RoundedContent.Enabled" Value="True" />
+    </Style>
     <SolidColorBrush x:Key="WindowBrush" Color="#0E1116" />
     <SolidColorBrush x:Key="SidebarBrush" Color="#0A0D12" />
     <SolidColorBrush x:Key="PanelBrush" Color="#11161D" />

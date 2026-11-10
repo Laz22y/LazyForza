@@ -1,0 +1,2 @@
+# Preserve upstream license files byte-for-byte, including original whitespace.
+packaging/licenses/*.txt -text -whitespace

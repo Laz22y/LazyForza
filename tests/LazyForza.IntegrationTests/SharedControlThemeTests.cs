@@ -66,10 +66,12 @@ public sealed class SharedControlThemeTests
         Assert.AreEqual(input.Text, input.SelectedText);
     });
 
-    private static ResourceDictionary LoadTheme()
+    internal static ResourceDictionary LoadTheme()
     {
         using var source = typeof(SharedControlThemeTests).Assembly.GetManifestResourceStream("LazyForzaTheme.xaml")!;
-        return (ResourceDictionary)XamlReader.Load(source);
+        // Loose XAML needs the assembly identity that compiled BAML supplies automatically.
+        using var reader = new StreamReader(source);
+        return (ResourceDictionary)XamlReader.Parse(reader.ReadToEnd().Replace("clr-namespace:LazyForza.App\"", "clr-namespace:LazyForza.App;assembly=LazyForza.App\"", StringComparison.Ordinal));
     }
 
     private static void Layout(FrameworkElement element)

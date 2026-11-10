@@ -29,6 +29,11 @@ namespace LazyForza.App;
 internal sealed partial class MainWindow : Window
 {
     private const string ShowDiagnosticsNavigationSetting = "ui.showDiagnosticsNavigation";
+    private const int MapPageId = 11;
+    private const string MapIconData = "M 3 5 L 9 3 L 15 5 L 21 3 L 21 19 L 15 21 L 9 19 L 3 21 Z M 9 3 L 9 19 M 15 5 L 15 21";
+    private readonly FootprintRecorder? footprints;
+    private MapWorkspace? mapWorkspace;
+    private Guid? mapTrackToOpen;
     private static readonly FontFamily UiFont = new("Microsoft YaHei UI");
     private static readonly (string IconData, string Key, string Title)[] PrimaryPages =
     [
@@ -100,12 +105,14 @@ internal sealed partial class MainWindow : Window
         DiagnosticCaptureService diagnosticCapture,
         DriftDashboardActivationController moduleActivation,
         StartupProfileStore startupProfileStore,
-        VehicleNameUpdateManager? vehicleNameUpdates = null)
+        VehicleNameUpdateManager? vehicleNameUpdates = null,
+        FootprintRecorder? footprints = null)
     {
         this.moduleManager = moduleManager;
         this.telemetry = telemetry;
         this.overlay = overlay;
         this.store = store;
+        this.footprints = footprints;
         hudProfiles = new OverlayLayoutProfileStore(store, overlay.CurrentLayout,
             AppLocalization.Format("hud.profiles.numberedName", "布局 {0}", 1));
         this.directories = directories;
@@ -154,6 +161,7 @@ internal sealed partial class MainWindow : Window
         {
             foreach (var application in settingApplications.ToArray()) application.Dispose();
             raceEngineer?.Dispose();
+            mapWorkspace?.Dispose();
             refreshTimer.Stop();
             lifetimeCancellation.Cancel();
             this.vehicleNameUpdates.Dispose();
@@ -680,6 +688,8 @@ internal sealed partial class MainWindow : Window
             var page = PrimaryPages[index];
             var entry = NavigationEntry(page.IconData, AppLocalization.Text(page.Key, page.Title));
             navigation.AddPage(index, entry, page.Key is "nav.settings" or "nav.about");
+            if (page.Key == "nav.tracks") navigation.AddPage(MapPageId,
+                NavigationEntry(MapIconData, MapText.T("地图", "Map")));
         }
         if (showDiagnosticsNavigation)
             navigation.AddPage(PrimaryPages.Length, NavigationEntry(
@@ -699,6 +709,7 @@ internal sealed partial class MainWindow : Window
         settingApplications.Clear();
         var previousOffset = preserveScroll && content.Content is ScrollViewer currentScroll ? currentScroll.VerticalOffset : 0;
         refreshVisiblePage = null;
+        mapWorkspace?.Dispose(); mapWorkspace = null;
         refreshVehicleNameSettings = null;
         refreshEngineerControls = null;
         engineerBroadcastPanel = null;
@@ -719,10 +730,12 @@ internal sealed partial class MainWindow : Window
             7 => ShiftPage(),
             8 => SettingsPage(),
             9 => new AboutPage(OpenExternal, updateManager.ReadAnnouncementCache(), updateManager.LoadAnnouncementsAsync),
+            MapPageId => MapPage(),
             _ => DiagnosticsPage()
         };
         AppLocalization.ApplyTo(page);
         content.Content = page;
+        if (sourceChip is not null) sourceChip.Visibility = navigation.SelectedIndex == MapPageId ? Visibility.Collapsed : Visibility.Visible;
         if (preserveScroll && page is ScrollViewer newScroll)
         {
             _ = Dispatcher.BeginInvoke(() => newScroll.ScrollToVerticalOffset(previousOffset), DispatcherPriority.Loaded);
@@ -1180,7 +1193,10 @@ internal sealed partial class MainWindow : Window
             var trackCaption = Label("赛道", 12, FontWeights.Normal, "MutedBrush");
             trackCaption.Margin = new Thickness(0, 0, 0, 6);
             selectorControls.Children.Add(trackCaption);
-            selectorControls.Children.Add(selector);
+            var selectorRow = new DockPanel();
+            var selectedMapShortcut = MapTrackShortcut(selectedTrackIdForActions);
+            DockPanel.SetDock(selectedMapShortcut, Dock.Right); selectorRow.Children.Add(selectedMapShortcut);
+            selectorRow.Children.Add(selector); selectorControls.Children.Add(selectorRow);
             var controls = new StackPanel();
             controls.Children.Add(selectorControls);
             AnalysisBody(toolbar);
@@ -2137,7 +2153,9 @@ internal sealed partial class MainWindow : Window
         var name = Label(summary.Name, 15, FontWeights.SemiBold);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.TextWrapping = TextWrapping.NoWrap;
-        details.Children.Add(name);
+        var trackHeading = new DockPanel();
+        var mapShortcut = MapTrackShortcut(summary.Id); DockPanel.SetDock(mapShortcut, Dock.Right);
+        trackHeading.Children.Add(mapShortcut); trackHeading.Children.Add(name); details.Children.Add(trackHeading);
         details.Children.Add(Label(
             AppLocalization.Format("tracks.lengthLaps", "{0:0.00} km  ·  {1} 圈", summary.Length / 1000, summary.Laps),
             11,
@@ -3320,6 +3338,7 @@ internal sealed partial class MainWindow : Window
 
         panel.Children.Add(BuildUpdateSettingsCard());
         panel.Children.Add(BuildVehicleNameSettingsCard());
+        panel.Children.Add(BuildMapResourceMaintenanceCard());
         panel.Children.Add(BuildDataProtectionSettings());
         return panel;
     }

@@ -39,6 +39,8 @@ LazyForza 是 Windows 10/11 x64 的 .NET 9 WPF 应用。它接收 FH6 官方 324
 | `LazyForza.EstatePeer.Host` | 可选房主进程、固定版本 RaceServer Core 与本机 Web 总控的适配、加密恢复状态 | 主客户端必需运行时依赖、第二份手写赛事规则 |
 | `LazyForza.Overlay` | WPF HUD、布局持久化映射、Win32 无焦点/穿透行为 | UDP 解析、赛事计算 |
 | `LazyForza.Update` | 更新检查、下载与包完整性验证 | 主窗口业务 |
+| `LazyForza.Maps` | 地图坐标、区域多边形与选区、赛道轨迹投影、原生像素视野、分块地图包与位置状态 | WPF、socket、游戏进程访问 |
+| `LazyForza.Maps.Wpf` | 分块地图、区域与赛道覆盖层渲染、共享解码缓存和地图 Overlay | 遥测接收、地图采集或压缩制作 |
 | `LazyForza.App` | WPF 主壳、页面、设置、模块装配和进程生命周期 | 可复用纯算法 |
 | `tests/*` | 按层测试与跨模块回归 | 真实 FH6 结论 |
 | `tools/*` | 赛道目录、性能与地产诊断工具 | 运行时产品依赖 |
@@ -53,7 +55,7 @@ LazyForza 是 Windows 10/11 x64 的 .NET 9 WPF 应用。它接收 FH6 官方 324
 - 包长固定为 324 字节；命名字段只到偏移 322，字节 323 保留且没有业务语义。修改字段必须保留原始值、标准化值和来源边界。
 - `TelemetryHub` 是运行时唯一遥测源。订阅通道有界并采用 latest-wins/`DropOldest`；慢 UI 或网络消费者不得反压 UDP 接收，也不要另建平行接收器。
 - 模块启停必须幂等，停止时取消自身任务、释放订阅并移除 HUD contribution。主壳和诊断不依赖业务模块保持开启。
-- 当前数据库 `SchemaVersion` 为 16。结构变更必须追加迁移并覆盖旧库升级、读写、事务、备份/恢复；禁止重建或静默丢弃用户数据库。
+- 当前数据库 `SchemaVersion` 为 17。结构变更必须追加迁移并覆盖旧库升级、读写、事务、备份/恢复；禁止重建或静默丢弃用户数据库。
 - `.lfztelemetry` 原始容器、单圈导出容器和圈速分析交换文件均有独立版本。读取旧文件的兼容路径不能因新增字段失效。
 - HUD 是状态快照的渲染层。业务算法不读取平滑后的显示值，模块不直接控制 Overlay 窗口。
 - 自动测试、Simulator、Replay、离屏截图和本地服务均不能写成“真实 FH6 已验证”。实机证据只在 `VALIDATION_WITH_FH6.md` 中记录。
@@ -114,7 +116,7 @@ dotnet restore LazyForza.sln --configfile NuGet.Config
 ./scripts/Test-Client.ps1 -Project Integration -Filter 'FullyQualifiedName~AboutPageTests|FullyQualifiedName~ReleaseHistoryTests'
 ```
 
-脚本默认 `Quick`，构建一次后运行测试，仅排除标记 `Extended` 的全赛道穷举和真实网络超时回归。`-Project` 可选 `Analysis`、`Telemetry`、`Storage`、`Integration`、`EstatePeer`；`-NoBuild` 仅用于对应配置已完成构建的情况。每次运行的日志、TRX、用例数与最慢用例摘要保存在 `artifacts/tests/` 的独立目录。
+脚本默认 `Quick`，构建一次后运行测试，仅排除标记 `Extended` 的全赛道穷举和真实网络超时回归。`-Project` 可选 `Analysis`、`Telemetry`、`Storage`、`Integration`、`EstatePeer`、`MapCapture`、`MapVerify`；`-NoBuild` 仅用于对应配置已完成构建的情况。每次运行的日志、TRX、用例数与最慢用例摘要保存在 `artifacts/tests/` 的独立目录。
 
 完整检查与扩展检查：
 
@@ -154,6 +156,8 @@ dotnet run --project src/LazyForza.App/LazyForza.App.csproj -- --replay "C:\path
 
 Demo、Replay 和 `docs/qa` 的截图只证明确定性数据下的界面，不证明实时 FH6 行为。需要实机的结果写入 `VALIDATION_WITH_FH6.md`，注明设备、游戏场景、数据来源和观察范围。
 
+FH6 实机探测由用户操作并录屏提供，Agent 离线分析录屏和采集文件，不调用电脑控制代理。需要补充证据时，说明所需场景和录制范围。
+
 ## 数据、Git 与交付
 
 - 数据目录由首次初始化选择；便携版的初始化状态随程序目录保存，安装版状态保存在当前用户目录。`--data-dir` 仅作为开发/QA 显式覆盖。不得把数据库、录制、日志、设置或备份打进源码提交/发行包。
@@ -174,7 +178,9 @@ Demo、Replay 和 `docs/qa` 的截图只证明确定性数据下的界面，不�
 - 专项现行说明：`docs/ESTATE_RACE_PIT_STRATEGY.md`、`docs/ESTATE_COORDINATE_VALIDATION.md`、Playground 赛道目录与 QA 说明；使用前仍需核对对应代码日期。
 - 直连设计与交接：[地产赛事直连连通性改进计划](docs/development/ESTATE_PEER_CONNECTIVITY_PLAN.md)，包含本轮实现、自动验证和仍待多机实测的边界；以源码和测试为准。
 - 遥测开发工具：[TelemetryProbe](tools/LazyForza.TelemetryProbe/README.md)，独立发包／收包／转发校验；自身回环不能作为客户端原始遥测转发的验收。
+- 地图采集工具：[MapCapture](tools/LazyForza.MapCapture/README.md)，独立 WPF 工具与 `tests/LazyForza.MapCapture.Tests`。支持范围确认、采集续作、坐标标定和输出校验；主客户端不依赖它。保护已有任务与采样证据，模拟检查不能作为 FH6 实测结论。
 - 历史资料：`LAZYFORZA_AGENT_PROMPT_PACK.md`、`prompts/*`、`docs/ESTATE_CIRCUIT_PHASE1.md` 和早期仪表盘设计/生成提示。它们解释设计来源，不是当前实施指令。
+- 地图验证工具：[MapVerify](tools/LazyForza.MapVerify/README.md)，复用地图组件浏览地图、区域和官方赛道，支持实时定位。组件接口见 `ARCHITECTURE.md`，实机证据见 `VALIDATION_WITH_FH6.md`；定向检查为 `scripts/Test-Client.ps1 -Project MapVerify -Configuration Release`。主程序使用方法见 [地图说明](docs/MAPS.md)。
 - ADR 记录当时决策背景；当前目标框架和依赖以项目文件为准。
 
 文档与行为一起改变。不要在公共文档写入临时对话要求、内部推理或未落地计划；只记录当前可由仓库验证的事实、必要兼容规则和验证边界。

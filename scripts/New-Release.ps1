@@ -137,6 +137,8 @@ if (-not (Test-Path -LiteralPath $dotnetLicense) -or
 }
 Copy-Item -LiteralPath $dotnetLicense -Destination (Join-Path $stagePath 'DOTNET_LICENSE.txt')
 Copy-Item -LiteralPath $dotnetNotices -Destination (Join-Path $stagePath 'DOTNET_THIRD_PARTY_NOTICES.txt')
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'packaging\licenses\SKIASHARP_LICENSE.txt') -Destination $stagePath
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'packaging\licenses\SKIASHARP_THIRD_PARTY_NOTICES.txt') -Destination $stagePath
 
 if ($Sign) {
     & (Join-Path $repositoryRoot 'scripts\Sign-WindowsArtifacts.ps1') `

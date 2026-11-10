@@ -144,7 +144,9 @@ internal sealed partial class MainWindow
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var description = new StackPanel();
-            description.Children.Add(Label(track.Name, 15, FontWeights.SemiBold));
+            var nameRow = new StackPanel { Orientation = Orientation.Horizontal };
+            nameRow.Children.Add(Label(track.Name, 15, FontWeights.SemiBold));
+            nameRow.Children.Add(MapTrackShortcut(track.Id)); description.Children.Add(nameRow);
             var identity = string.Join(" · ", new[]
             {
                 string.IsNullOrWhiteSpace(definition.Creator) ? null : AppLocalization.Format("estate.track.author", "作者 {0}", definition.Creator),

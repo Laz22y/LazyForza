@@ -6,6 +6,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Themes/Controls.xaml" />
+                <ResourceDictionary Source="Themes/Maps.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <Style TargetType="ComboBox">
                 <EventSetter Event="PreviewKeyDown" Handler="ComboBox_PreviewKeyboardInput" />

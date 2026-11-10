@@ -8,7 +8,7 @@
 
 ## 简体中文
 
-当前正式版：[`1.5.5 · City Life`](https://github.com/Laz22y/LazyForza/releases/tag/v1.5.5)（[GitCode 镜像](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.5.5)）。地产赛事推荐搭配 RaceServer `0.6.0`，使用协议 v2。
+当前正式版：[`1.6.0 · 地图更新`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.0)（[GitCode 镜像](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.0)）。地产赛事推荐搭配 RaceServer `0.6.0`，使用协议 v2。
 
 <p align="center">
   <a href="https://laz22y.github.io/LazyForza/">官网</a> ·
@@ -19,7 +19,7 @@
 
 LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、不注入 DLL、不修改游戏进程。设置、圈速、车辆学习和录制默认保存在本机。
 
-1.5.5「City Life」新增车辆名称库独立更新、可选的未匹配赛道记录、HUD 布局方案和连续实时 Delta，补充江户环道赛与首都冲锋赛，并改进圈记录管理与弹窗显示。
+1.6.0「地图更新」新增日本地图、道路与越野足迹，以及按日、周、月、年生成的驾驶总结；可筛选官方和个人赛道，并与圈速分析互相跳转。
 
 ## 功能
 
@@ -27,6 +27,7 @@ LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、
 | --- | --- |
 | 实时 HUD | 速度、挡位、转速、踏板、方向、轮胎、动力和换挡提示；部件可独立移动、缩放和调节透明度 |
 | 圈速分析 | 已保存圈速与分段、速度与驾驶输入、走线和距离游标联动 |
+| 地图 | 按需下载完整日本地图或道路图；记录道路与越野足迹，生成日／周／月／年总结；筛选赛道并跳转圈速分析 |
 | 未匹配路线记录 | 默认关闭，在圈速分析页顶部开启；无需收录即可分析；重复完整路线自动归并，可删除或归入已有赛道，完整圈可加入个人赛道库 |
 | 车辆学习 | 按车型、性能等级和可观测调校特征学习换挡目标，离线识别车辆名称 |
 | 录制与回放 | 可选自动录制、容量保护、`.lfztelemetry` 导入导出和联动回放 |
@@ -34,6 +35,12 @@ LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、
 | 数据与更新 | 本地数据库、备份、诊断；GitCode/GitHub 更新回退及双层完整性校验 |
 
 实验性漂移 HUD 默认关闭，根据本车 UDP 遥测显示侧滑角、控车趋势和失控风险提示。
+
+### 地图、足迹与总结
+
+侧栏「地图」常驻，首次进入可下载或导入完整地图（约 113.50 MiB）及道路图（约 12.91 MiB）。确认开启足迹后，实时驾驶会自动记录，比赛中可与圈速分析同时运行；可随时暂停或关闭。总结在本机计算，支持滚动查看驾驶日历、驾驶节奏、常用车辆等统计，无需调用大模型。
+
+三个标签独立记忆底图，区域悬停提示默认关闭，地图控件跟随六种主题色。地图页设置及「设置 → 维护」可删除底图而保留驾驶记录。使用与数据迁移方法见[地图说明](docs/MAPS.md)。
 
 ### 驾驶分析与语音工程师
 
@@ -112,7 +119,7 @@ RaceServer 0.6.0 将项目、规则与赛程、赛果记录分开管理。一项
 
 ### 地产赛事直连（实验）
 
-[地产赛事直连房间（实验）](docs/ESTATE_PEER_ROOMS.md)由房主在本机运行赛事服务，其他成员使用邀请代码和密码加入。**直连需要双方的网络环境支持，参与者之间须有可达的 TCP 或 UDP／QUIC 通路。** 客户端 1.5.5 配套房主组件 0.6.0-r6，加入者无需安装组件。连接失败后可交换回执尝试 UDP 与反向 TCP；UDP／QUIC 需要支持 QUIC 的 Windows 11，反向 TCP 需要加入者有可入站地址。房主组件通过 [GitHub](https://github.com/Laz22y/LazyForza.Components/releases)／[GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases) 按需下载并独立更新，支持签名校验、离线导入、项目备份与恢复上一版。
+[地产赛事直连房间（实验）](docs/ESTATE_PEER_ROOMS.md)由房主在本机运行赛事服务，其他成员使用邀请代码和密码加入。**直连需要双方的网络环境支持，参与者之间须有可达的 TCP 或 UDP／QUIC 通路。** 客户端 1.6.0 继续配套房主组件 0.6.0-r6，加入者无需安装组件。连接失败后可交换回执尝试 UDP 与反向 TCP；UDP／QUIC 需要支持 QUIC 的 Windows 11，反向 TCP 需要加入者有可入站地址。房主组件通过 [GitHub](https://github.com/Laz22y/LazyForza.Components/releases)／[GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases) 按需下载并独立更新，支持签名校验、离线导入、项目备份与恢复上一版。
 
 ## 本地构建
 
@@ -156,11 +163,11 @@ FH6 UDP 不提供官方赛事 ID、对手遥测或调校 ID。推导数据会与
 
 ## English
 
-Current stable release: [`1.5.5 · City Life`](https://github.com/Laz22y/LazyForza/releases/tag/v1.5.5) ([GitCode mirror](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.5.5)). RaceServer `0.6.0` is recommended for estate racing, using protocol v2.
+Current stable release: [`1.6.0 · Map Update`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.0) ([GitCode mirror](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.0)). RaceServer `0.6.0` is recommended for estate racing, using protocol v2.
 
 LazyForza is a local telemetry, driving-analysis and estate-racing tool for Forza Horizon 6. It uses only official FH6 UDP Data Out: no game-memory access, DLL injection or game-process modification. Settings, laps, vehicle learning and recordings stay on your PC by default.
 
-Version 1.5.5, City Life, adds independent vehicle-name updates, optional unmatched-track recording, HUD layout profiles and continuous live Delta, includes Edo Circuit and Shuto Charge, and improves lap-record management and dialogs.
+Version 1.6.0, Map Update, adds a Japan map, road and off-road footprints, and daily, weekly, monthly and yearly driving summaries. Filter official and personal tracks, and move between the map and lap analysis.
 
 ### Features
 
@@ -168,12 +175,19 @@ Version 1.5.5, City Life, adds independent vehicle-name updates, optional unmatc
 | --- | --- |
 | Live HUD | Speed, gear, RPM, pedals, steering, tires, power and shift guidance with independent layout, scale and opacity |
 | Lap analysis | Saved laps and sectors, corner comparisons, speed and driving inputs, racing lines and a linked distance cursor |
+| Map | Download the Japan map or road map on demand; record road and off-road footprints, generate summaries by day, week, month or year, filter tracks and open lap analysis |
 | Vehicle learning | Shift targets by vehicle, performance class and observable tune traits, with offline vehicle-name mapping |
 | Recording and replay | Optional automatic recording, storage limits, `.lfztelemetry` exchange and linked replay |
 | Estate racing | Pausable circuit capture, component-level revision, pit-route checks, shortcut evidence, race HUD and network warnings |
 | Data and updates | Local database, backup and diagnostics, plus verified GitCode/GitHub update fallback |
 
 The experimental drift HUD is disabled by default and uses local UDP telemetry to show slip angle, control trends and spin-risk guidance.
+
+### Maps, footprints and summaries
+
+Map is always available in the sidebar. On first use, download or import the full map (about 113.50 MiB) or Roads (about 12.91 MiB). Confirm footprint recording to save live driving, including races alongside lap analysis; pause or turn it off at any time. Scroll through locally computed summaries with driving calendars, rhythm and frequent cars, without calling an AI model.
+
+Each tab remembers its base map. Hover region labels are off by default, and map controls follow all six accent colors. Remove base maps from Map settings or Settings → Maintenance while keeping driving records. See the [map guide](docs/MAPS.en.md) for use and data migration.
 
 ### Driving analysis and race engineer
 
@@ -239,7 +253,7 @@ RaceServer 0.6.0 separates event projects, rules and schedules, and results for 
 
 ### Direct estate races (experimental)
 
-[Experimental direct rooms](docs/ESTATE_PEER_ROOMS.md) run the race service on the host computer; other participants join with an invitation code and password. **Both networks must support a reachable TCP or UDP/QUIC path.** Client 1.5.5 uses host component 0.6.0-r6, downloaded only by hosts. A connection receipt can try UDP and reverse TCP after an ordinary connection fails. UDP/QUIC requires QUIC-capable Windows 11 on both ends; reverse TCP requires an incoming path to the joining player. The component updates independently through [GitHub](https://github.com/Laz22y/LazyForza.Components/releases) or [GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases), with signed manifests, offline import, project backups and rollback.
+[Experimental direct rooms](docs/ESTATE_PEER_ROOMS.md) run the race service on the host computer; other participants join with an invitation code and password. **Both networks must support a reachable TCP or UDP/QUIC path.** Client 1.6.0 continues to use host component 0.6.0-r6, downloaded only by hosts. A connection receipt can try UDP and reverse TCP after an ordinary connection fails. UDP/QUIC requires QUIC-capable Windows 11 on both ends; reverse TCP requires an incoming path to the joining player. The component updates independently through [GitHub](https://github.com/Laz22y/LazyForza.Components/releases) or [GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases), with signed manifests, offline import, project backups and rollback.
 
 ### Development
 

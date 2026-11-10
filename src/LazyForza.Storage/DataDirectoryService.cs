@@ -21,6 +21,8 @@ public sealed class DataDirectoryService
     public string UpdatesPath { get; }
     public string BackupsPath { get; }
     public string DiagnosticsPath { get; }
+    public string MapsPath => Path.Combine(Root, "Maps");
+    public string FootprintsPath => Path.Combine(Root, "Footprints");
 
     public void EnsureCreated()
     {

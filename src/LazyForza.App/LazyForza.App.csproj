@@ -5,10 +5,10 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.5.5</Version>
+    <Version>1.6.0</Version>
     <!-- Release names belong to an exact version; version overrides must not inherit an older name. -->
-    <ReleaseNameZh Condition="'$(Version)' == '1.5.5'">City Life</ReleaseNameZh>
-    <ReleaseNameEn Condition="'$(Version)' == '1.5.5'">City Life</ReleaseNameEn>
+    <ReleaseNameZh Condition="'$(Version)' == '1.6.0'">地图更新</ReleaseNameZh>
+    <ReleaseNameEn Condition="'$(Version)' == '1.6.0'">Map Update</ReleaseNameEn>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\LazyForza.ico</ApplicationIcon>
   </PropertyGroup>
@@ -33,6 +33,7 @@
   <ItemGroup>
     <ProjectReference Include="..\LazyForza.Speech\LazyForza.Speech.csproj" />
     <ProjectReference Include="..\LazyForza.Domain\LazyForza.Domain.csproj" />
+    <ProjectReference Include="..\LazyForza.Maps.Wpf\LazyForza.Maps.Wpf.csproj" />
     <ProjectReference Include="..\LazyForza.Telemetry\LazyForza.Telemetry.csproj" />
     <ProjectReference Include="..\LazyForza.Analysis\LazyForza.Analysis.csproj" />
     <ProjectReference Include="..\LazyForza.Storage\LazyForza.Storage.csproj" />

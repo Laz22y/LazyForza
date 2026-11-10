@@ -1,0 +1,178 @@
+<Window x:Class="LazyForza.MapVerify.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:maps="clr-namespace:LazyForza.Maps.Wpf;assembly=LazyForza.Maps.Wpf"
+        Title="LazyForza 地图验证" Width="1280" Height="900" MinWidth="900" MinHeight="700"
+        Background="{DynamicResource WindowBrush}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="Microsoft YaHei UI" FontSize="14">
+  <Window.Resources>
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+        <Border x:Name="ItemBorder" Padding="10,8" Background="Transparent"><ContentPresenter /></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True">
+          <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+        </Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" /><Setter Property="MinHeight" Value="36" />
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+        <Grid>
+          <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+            <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+              <Border Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6">
+                <TextBlock Text="⌄" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource MutedBrush}" />
+              </Border>
+            </ControlTemplate></ToggleButton.Template>
+          </ToggleButton>
+          <ContentPresenter Margin="10,6,28,6" VerticalAlignment="Center" IsHitTestVisible="False"
+                            Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                            ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" />
+          <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+            <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="300">
+              <ScrollViewer CanContentScroll="True"><ItemsPresenter /></ScrollViewer>
+            </Border>
+          </Popup>
+        </Grid>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+        <Border x:Name="TabBorder" Padding="18,10" Margin="0,0,8,6" CornerRadius="5" Background="{DynamicResource PanelBrush}">
+          <ContentPresenter ContentSource="Header" />
+        </Border>
+        <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True">
+          <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+          <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+        </Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Grid x:Name="Root" Margin="20" Background="{DynamicResource WindowBrush}"
+        TextElement.Foreground="{DynamicResource TextBrush}" TextElement.FontFamily="Microsoft YaHei UI" TextElement.FontSize="14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+      <RowDefinition Height="*" /><RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,10">
+      <TextBlock Text="地图验证" FontSize="26" FontWeight="SemiBold" />
+      <TextBlock x:Name="SourceText" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 ToolTip="{Binding Text, ElementName=SourcePath}" />
+    </DockPanel>
+    <TextBlock x:Name="SourcePath" Visibility="Collapsed" />
+    <DockPanel Grid.Row="2" Margin="0,0,0,10">
+      <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="选择地图" Click="Browse_Click" />
+      <TextBlock Text="显示方案" Margin="4,0,10,0" VerticalAlignment="Center" />
+      <ComboBox x:Name="ProfileBox" Width="290" HorizontalAlignment="Left" DisplayMemberPath="Name" SelectionChanged="Profile_Changed" />
+      <TextBlock x:Name="SizeText" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+    </DockPanel>
+    <TabControl x:Name="Tabs" Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderThickness="0" Foreground="{DynamicResource TextBrush}">
+      <TabItem Header="坐标与 Overlay">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <WrapPanel Margin="0,4,0,6" VerticalAlignment="Center">
+            <TextBlock Text="UDP 端口" VerticalAlignment="Center" Margin="6,0,6,0" />
+            <TextBox x:Name="PortBox" Text="2299" Width="90" VerticalContentAlignment="Center" Margin="0,4,6,4" />
+            <Button x:Name="ListenButton" Content="接收遥测" Click="Listen_Click" />
+            <Button x:Name="OverlayButton" Content="显示 Overlay" Click="Overlay_Click" />
+            <CheckBox x:Name="ThroughCheck" Content="穿透鼠标" IsChecked="True" Margin="12,8" VerticalAlignment="Center" Checked="Through_Changed" Unchecked="Through_Changed" />
+            <CheckBox x:Name="FreezeCheck" Content="冻结位置" Margin="12,8" VerticalAlignment="Center" Checked="Freeze_Changed" Unchecked="Freeze_Changed" />
+            <TextBlock Text="透明度" VerticalAlignment="Center" Margin="12,0,5,0" />
+            <Slider x:Name="OpacitySlider" Width="90" Minimum="0.25" Maximum="1" Value="0.95" VerticalAlignment="Center" ValueChanged="Opacity_Changed" />
+          </WrapPanel>
+          <WrapPanel Grid.Row="1" Margin="0,0,0,6">
+            <Button Content="整图" Click="Fit_Click" />
+            <Button Content="跟随车辆" Click="Follow_Click" />
+            <Button Content="－" Click="ZoomOut_Click" Width="42" />
+            <Button Content="＋" Click="ZoomIn_Click" Width="42" />
+            <CheckBox x:Name="PointsCheck" Content="显示标定点" VerticalAlignment="Center" Margin="12,6" Checked="Points_Changed" Unchecked="Points_Changed" />
+            <Button Content="保存当前位置" Click="SavePoint_Click" />
+            <TextBlock Text="滚轮缩放 · 拖动浏览" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="12,0,0,0" />
+          </WrapPanel>
+          <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="246" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource CardBrush}" CornerRadius="4" Padding="12">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="定位区域" Click="FitRegions_Click" Margin="4,0,0,8"
+                        Visibility="{Binding Visibility, ElementName=RegionControls}" />
+              <CheckBox x:Name="RegionsCheck" Content="区域边界" VerticalAlignment="Center" Margin="0,0,0,8"
+                        Checked="Regions_Changed" Unchecked="Regions_Changed" IsEnabled="False" />
+              </DockPanel>
+              <StackPanel x:Name="RegionControls" Visibility="Collapsed">
+                <ComboBox x:Name="RegionBox" DisplayMemberPath="Name" IsTextSearchEnabled="True" TextSearch.TextPath="Name"
+                          SelectionChanged="Region_Changed" VerticalAlignment="Center" AutomationProperties.Name="选择区域"
+                          ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}" />
+                <TextBlock x:Name="RegionSource" Text="近似边界 · 点击地图选择" Foreground="{DynamicResource MutedBrush}"
+                           FontSize="12" Margin="0,4" />
+              </StackPanel>
+              <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,12" />
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="定位赛道" Click="FitTracks_Click" Margin="4,0,0,8"
+                        Visibility="{Binding Visibility, ElementName=TrackControls}" />
+              <CheckBox x:Name="OfficialTracksCheck" Content="PG 官方赛道" VerticalAlignment="Center" Margin="0,0,0,8"
+                        Checked="OfficialTracks_Changed" Unchecked="OfficialTracks_Changed" IsEnabled="False" />
+              </DockPanel>
+              <StackPanel x:Name="TrackControls" Visibility="Collapsed">
+            <ComboBox x:Name="TrackBox" DisplayMemberPath="Name" IsTextSearchEnabled="True" TextSearch.TextPath="Name"
+                      SelectionChanged="Track_Changed" VerticalAlignment="Center" AutomationProperties.Name="选择赛道"
+                      ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}" />
+            <TextBlock x:Name="TrackSummary" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12" Margin="0,4" />
+              </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </Border>
+          <Border Grid.Column="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+            <maps:MapView x:Name="MapSurface" />
+          </Border>
+          </Grid>
+          <StackPanel Grid.Row="4" Margin="8,10,8,8">
+            <TextBlock x:Name="PositionText" FontFamily="Consolas" FontSize="14" Text="X —    Y —    Z —    地图像素 —" />
+            <TextBlock x:Name="TelemetryText" Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap"
+                       Text="游戏 Data Out：127.0.0.1:2299。进入地图后保留最后有效位置。" />
+          </StackPanel>
+        </Grid>
+      </TabItem>
+      <TabItem Header="画质与体积">
+        <Grid Margin="8">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <StackPanel>
+            <WrapPanel Margin="0,0,0,6">
+              <Button x:Name="BuildButton" Content="制作压缩对比包" Click="Build_Click" />
+              <Button x:Name="RoadsButton" Content="制作道路简图" Click="Roads_Click" />
+              <Button x:Name="CancelButton" Content="取消" Click="Cancel_Click" Visibility="Collapsed" />
+            </WrapPanel>
+            <TextBlock x:Name="ComparisonSummary" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,6,0,12" />
+          </StackPanel>
+          <WrapPanel Grid.Row="1">
+            <TextBlock Text="对比位置" VerticalAlignment="Center" Margin="0,0,10,0" />
+            <ComboBox x:Name="SampleBox" Width="180" DisplayMemberPath="Name" SelectionChanged="Sample_Changed" />
+            <TextBlock Text="放大" VerticalAlignment="Center" Margin="20,0,10,0" />
+            <ComboBox x:Name="MagnificationBox" Width="95" SelectionChanged="Magnification_Changed" SelectedIndex="0">
+              <ComboBoxItem Content="100%" Tag="1" /><ComboBoxItem Content="200%" Tag="2" /><ComboBoxItem Content="400%" Tag="4" />
+            </ComboBox>
+          </WrapPanel>
+          <Grid Grid.Row="2" Margin="0,12,0,8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <TextBlock Text="原图" /><TextBlock Grid.Column="1" x:Name="CompressedCaption" Text="压缩地图" />
+          </Grid>
+          <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <ScrollViewer x:Name="OriginalScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" ScrollChanged="Comparison_Scroll">
+              <Image x:Name="OriginalImage" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+            </ScrollViewer>
+            <ScrollViewer Grid.Column="2" x:Name="CompressedScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" ScrollChanged="Comparison_Scroll">
+              <Image x:Name="CompressedImage" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+            </ScrollViewer>
+          </Grid>
+          <TextBlock Grid.Row="4" x:Name="MetricText" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,12,0,4" />
+        </Grid>
+      </TabItem>
+    </TabControl>
+    <TextBlock Grid.Row="4" x:Name="StatusText" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="2,12,2,0" Text="正在载入地图" />
+  </Grid>
+</Window>

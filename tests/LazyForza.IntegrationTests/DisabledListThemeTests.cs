@@ -18,8 +18,7 @@ public sealed class DisabledListThemeTests
             try
             {
                 // Read the production theme without constructing the application's startup lifecycle.
-                using var source = typeof(DisabledListThemeTests).Assembly.GetManifestResourceStream("LazyForzaTheme.xaml")!;
-                var theme = (ResourceDictionary)XamlReader.Load(source);
+                var theme = SharedControlThemeTests.LoadTheme();
                 var owner = new Grid { Width = 280, Height = 320, Resources = theme, Background = (Brush)theme["PanelBrush"] };
                 var list = new ListBox();
                 list.Items.Add("Overview"); list.Items.Add("Race"); list.SelectedIndex = 0;

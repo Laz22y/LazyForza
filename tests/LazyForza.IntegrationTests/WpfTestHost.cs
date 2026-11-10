@@ -48,6 +48,10 @@ internal static class WpfTestHost
                 {
                     Source = new Uri("/LazyForza.App;component/Themes/Controls.xaml", UriKind.Relative)
                 });
+                application.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {
+                    Source = new Uri("/LazyForza.App;component/Themes/Maps.xaml", UriKind.Relative)
+                });
                 // App.xaml owns the dropdown templates; Controls.xaml alone falls
                 // back to the Windows theme. Keep previews on the shipping templates.
                 using var appXaml = typeof(WpfTestHost).Assembly.GetManifestResourceStream("LazyForzaApp.xaml")!;

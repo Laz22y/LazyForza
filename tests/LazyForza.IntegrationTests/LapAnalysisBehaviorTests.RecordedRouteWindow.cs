@@ -93,6 +93,16 @@ public sealed partial class LapAnalysisBehaviorTests
             classFilter.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             AssertEmptyState("未选择性能等级");
 
+            var mapShortcut = WindowChildren<Button>(window).Single(button =>
+                Equals(button.ToolTip, language == "en" ? "View on map" : "在地图中查看"));
+            Assert.IsTrue(mapShortcut.IsEnabled);
+            mapShortcut.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            Assert.IsTrue(WindowChildren<MapWorkspace>(window).Any());
+            Assert.IsTrue(WindowChildren<TextBlock>(window).Any(text =>
+                text.Text == (language == "en" ? "Map resources" : "地图资源")));
+            navigation.SelectedIndex = 4;
+
             void SelectTrack(Guid id)
             {
                 var selector = WindowChildren<ComboBox>(window).Single(combo => combo.Items.OfType<ComboBoxItem>()

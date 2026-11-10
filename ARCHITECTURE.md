@@ -41,8 +41,41 @@ EstateRaceModule <-> LazyForza.RaceServer protocol v2
 - `LazyForza.Speech`：可替换的合成／播放契约、有界 PCM、原创无线电音和可取消输出；不依赖 WPF、网络 SDK 或赛事状态；
 - `LazyForza.App`：WPF Fluent 风格主壳、编译期可信模块目录、导航、设置与诊断；
 - `tools/*`：官方赛道目录生成、性能门禁和地产诊断工具，不参与产品运行时依赖。
+- `LazyForza.Maps`：原始世界 X/Z 与地图像素的转换、区域多边形与选区、TrackTemplate 轨迹投影、地图包读取、视野与定位状态；仅依赖 Domain，不接收 UDP。
+- `LazyForza.Maps.Wpf`：按视野加载分块、共享解码缓存、区域与赛道覆盖层、地图控件和供 MapVerify 使用的地图 Overlay；主程序地图页与独立 MapVerify 工具共用显示组件。区域多边形及选区位于 `Maps`，按世界 X/Z 投影；赛道使用 `TrackTemplate` 投影。区域和赛道独立选择，标准地图和道路简图共用坐标、地图包与渲染接口。道路图层提取、压缩制作与比较位于工具层。
 
 模块之间不使用全局静态服务定位器。`BuiltInModuleCatalog` 只注册可信编译期模块，当前产品不执行未知 DLL。
+
+## 地图组件
+
+主程序由 `MapWorkspace` 装配足迹、总结和赛道页。`LazyForza.Maps` 提供坐标、区域、轨迹和地图包模型；`LazyForza.Maps.Wpf` 提供显示与交互。独立 MapVerify 复用这两层，地图采集与资源制作位于工具层。主程序地图页不提供地图 HUD。
+
+### 资源与显示
+
+地图资源从配套仓库的 GitCode/GitHub Release 按需下载，也可离线导入；存放于数据目录的 `Maps`。`MapResourceManager` 在安装和打开时校验资源身份、大小与 SHA-256，完成后替换目标文件。主程序包不包含底图。
+
+`.lfzmap` 格式版本 1 包含 `manifest.json`、坐标元数据 `map.json` 和分层图块。所有层共用原生像素及世界 X/Z 映射，Y 保留为高度。`MapPackage` 读取地图包，`MapTileCache` 按视野加载并共享缓存；宿主负责关闭时解除订阅和释放资源。图层读取不依赖用于制作的源 PNG。
+
+三个标签分别保存底图选择，所选资源不可用时回退到已安装资源。缺少资源或校验失败时进入资源管理界面。地图页设置及维护页可删除单个底图，释放对应缓存并保留驾驶记录。地图视野限制在可显示范围内，轨迹与统计继续保留原始世界坐标。
+
+### 区域与赛道
+
+| 覆盖层 | 数据 | 接口 |
+| --- | --- | --- |
+| 区域 | `MapRegionCatalog` 的世界 X/Z 多边形及名称，边界为近似分区 | `MapRegionLayer.Project`、`FindAt`、`SetRegionLayer`、`SelectRegion`、`FitRegions` |
+| 赛道 | `TrackTemplate` 的原始点序及端点 | `MapRouteLayer.Project`、`SetRouteLayer`、`SelectRoute`、`FitRoutes` |
+
+日本区域来源随 `Assets/JapanRegions.json` 保存；官方赛事由内置目录提供。主程序赛道页默认全图总览，类型、区域、来源与具体赛道可组合筛选；筛选不自动移动视野。鼠标指向路线时高亮整条赛道，停留后显示记录信息和圈速分析入口；指针或键盘焦点留在卡片内时保持显示。区域悬停提示默认关闭，通过地图右下角按钮切换。
+
+### 足迹与总结
+
+`FootprintRecorder` 在用户确认后独立订阅现有 `TelemetryHub`，仅消费 Live 数据，与圈速分析可同时运行；暂停、关闭和卸载负责结束自身记录与订阅。道路和越野均按实际世界位置统计。`FootprintAccumulator` 处理有效驾驶与连续性，`FootprintFile` 保存版本化文件，Schema 17 为 `Footprints` 增加索引和摘要。已有数据库通过追加迁移升级，原始遥测与圈速文件格式不变。
+
+足迹文件保存在数据目录的 `Footprints`。达到存储限制或磁盘空间不足时暂停记录并保留已有数据。现有圈记录备份不包含足迹文件；迁移完整驾驶数据时需保留数据库与足迹目录。
+
+`FootprintReport` 和 `FootprintInsights` 在本机生成分周期统计，空间统计由地图层处理。界面按有效记录提供日、周、月、年及自选范围，支持滚动；年度驾驶日历可打开单日总结。缺少数据的日期灰显，缺失路径不生成对应空间统计。总结不调用大模型。
+
+总结动画按轨迹调整播放时长，可在地图页设置中关闭自动播放。标签选中态、日历、图表、足迹和动画使用应用主题色；赛道类别颜色保持独立。完整使用方法见[地图说明](docs/MAPS.md)。
 
 ## Overlay
 

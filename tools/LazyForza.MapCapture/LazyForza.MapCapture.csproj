@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LazyForza.MapCapture.Tests" />
+    <PackageReference Include="OpenCvSharp4" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" />
+  </ItemGroup>
+  <ItemGroup>
+    <Page Include="../../src/LazyForza.App/Themes/Controls.xaml" Link="Themes/Controls.xaml" />
+    <Compile Include="../../src/LazyForza.App/RoundedContent.cs" Link="Themes/RoundedContent.cs" />
+    <ProjectReference Include="../../src/LazyForza.Telemetry/LazyForza.Telemetry.csproj" />
+  </ItemGroup>
+</Project>
