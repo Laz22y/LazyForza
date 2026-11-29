@@ -12,6 +12,7 @@ using LazyForza.Modules.EstateRace;
 using LazyForza.Overlay;
 using LazyForza.Storage;
 using LazyForza.Telemetry;
+using LazyForza.Analysis;
 
 namespace LazyForza.App;
 
@@ -72,6 +73,9 @@ public partial class App : Application
                 initializationState = initializationStateStore.Load();
             }
             var explicitDataRoot = DataRoot(e.Args);
+            var formulaDemo = e.Args.Contains("--hud-demo", StringComparer.OrdinalIgnoreCase);
+            if (formulaDemo && (explicitDataRoot is null || !e.Args.Contains("--demo", StringComparer.OrdinalIgnoreCase)))
+                throw new ArgumentException("HUD demo requires --demo and an explicit --data-dir.");
             AppLocalization.UseLanguage(LanguageOverride(e.Args) ?? startupProfile.Language);
             EnsureWindowLocalization();
             var initializationCaptureDirectory = InitializationCaptureDirectory(e.Args);
@@ -133,6 +137,7 @@ public partial class App : Application
             var simulatorRequested = e.Args.Contains("--demo", StringComparer.OrdinalIgnoreCase) || captureDirectory is not null || recordSeconds is not null;
             var isolatedData = simulatorRequested || replayPath is not null;
             var databasePath = isolatedData ? Path.Combine(directories.Root, "lazyforza-sandbox.db") : directories.DatabasePath;
+            var existingInstallation = File.Exists(databasePath);
             var applicationVersion = ApplicationVersion();
             var migrationBackup = isolatedData
                 ? null
@@ -165,9 +170,21 @@ public partial class App : Application
             var options = new TelemetryOptions(listenAddress, port, SubscriberCapacity: 1024);
             var source = replayPath is not null
                 ? (ITelemetrySource)new TelemetryReplaySource(replayPath, 1, e.Args.Contains("--loop-replay", StringComparer.OrdinalIgnoreCase))
-                : simulatorRequested
+                : formulaDemo
+                    ? new DrivingDemoTelemetrySource()
+                    : simulatorRequested
                     ? new SimulatorTelemetrySource(60)
                     : new UdpTelemetrySource(options);
+            if (formulaDemo)
+            {
+                var trackId = Guid.Parse("fc5bca65-45a5-4e88-bd01-dfda2fac60ad");
+                if (store.LoadTrack(trackId) is null)
+                {
+                    var demoTrack = TrackAlgorithms.BuildTemplate("FORMULA · Demo Circuit", DrivingDemoTelemetrySource.Route)
+                        with { Id = trackId, Source = "simulator" };
+                    store.SaveTrack(demoTrack, TrackAlgorithms.CreateSectors(demoTrack, requestedCount: 8));
+                }
+            }
             telemetry = new TelemetryHub(source, options);
             var savedLayout = DeserializeLayout(store.GetAppSetting("overlay.layout"));
             overlay = new OverlayCoordinator(savedLayout);
@@ -222,6 +239,21 @@ public partial class App : Application
                 CancellationToken.None);
 
             var lapAnalysis = moduleManager.Modules.OfType<LapAnalysisModule>().Single();
+            if (formulaDemo)
+            {
+                lapAnalysis.SetRecordUnmatchedTracks(true);
+                await overlay.SetLayoutAsync(overlay.CurrentLayout with
+                {
+                    DashboardThemeId = TelemetryHudThemeIds.Formula,
+                    ShowClassicLapHud = false,
+                    ShowFormulaLapHud = true,
+                    FormulaLapHudAttachedToDashboard = false,
+                    DashboardWidgets = DashboardWidgetLayoutSettings.Default,
+                    LapHudAttachedToDashboard = false
+                }, CancellationToken.None);
+                lapAnalysis.SetDeltaOptions(new(Continuous: true, Comparison: LapDeltaComparison.PerformanceIndexBest));
+                await overlay.AttachAsync(new FormulaDemoDashboard(moduleManager.Modules.OfType<DashboardModule>().Single()), CancellationToken.None);
+            }
             recorder = new TelemetryRecorderController(
                 telemetry,
                 directories,
@@ -238,7 +270,12 @@ public partial class App : Application
                 windowProfileStore = new StartupProfileStore(Path.Combine(captureDirectory, "qa-startup-profile.json"));
                 windowProfileStore.Save(startupProfile with { Language = AppLocalization.CurrentLanguage, DataDirectory = directories.Root });
             }
-            MainWindow = new MainWindow(
+            else if (formulaDemo)
+            {
+                windowProfileStore = new StartupProfileStore(Path.Combine(directories.Root, "demo-startup-profile.json"));
+                windowProfileStore.Save(startupProfile with { Language = AppLocalization.CurrentLanguage, DataDirectory = directories.Root });
+            }
+            var mainWindow = new MainWindow(
                 moduleManager,
                 telemetry,
                 overlay,
@@ -251,20 +288,25 @@ public partial class App : Application
                 moduleActivation,
                 windowProfileStore,
                 footprints: footprints);
+            MainWindow = mainWindow;
             MainWindow.Closing += OnMainWindowClosing;
-            MainWindow.Show();
-            if (associatedFilePath is not null)
-                _ = Dispatcher.BeginInvoke(
-                    new Action(() =>
-                        _ = ((MainWindow)MainWindow).OpenAssociatedFileAsync(associatedFilePath)),
-                    System.Windows.Threading.DispatcherPriority.Background);
+            if (formulaDemo && captureDirectory is null)
+            {
+                var hudDemo = new FormulaHudDemoWindow(overlay, lapAnalysis, ShowMainWindow, () => ExitApplication(), (DrivingDemoTelemetrySource)source);
+                hudDemo.Show();
+            }
+            else MainWindow.Show();
+            var startupActivation = associatedFilePath is null ? null : Dispatcher.InvokeAsync(
+                () => mainWindow.OpenAssociatedFileAsync(associatedFilePath),
+                System.Windows.Threading.DispatcherPriority.Background).Task.Unwrap();
             trayIcon = new TrayIconService(
                 () => SourceModeText(source.Kind),
                 () => telemetry.Diagnostics.ListenAddress,
                 ShowMainWindow,
                 () => ExitApplication());
+            if (!isolatedData) mainWindow.ObserveWhatsNewStartup(existingInstallation);
             if (captureDirectory is null && recordSeconds is null)
-                _ = ((MainWindow)MainWindow).CheckStartupUpdatesAsync();
+                _ = mainWindow.CheckStartupUpdatesAsync(checkVehicleNames: !formulaDemo, startupActivation: startupActivation);
             if (captureDirectory is not null)
             {
                 _ = CaptureQaAsync(
@@ -278,7 +320,8 @@ public partial class App : Application
                     e.Args.Contains("--capture-analysis-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null,
                     e.Args.Contains("--capture-map-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null
                         ? e.Args.Select((arg, i) => (arg, i)).Where(p => p.arg == "--map-package" && p.i + 1 < e.Args.Length).Select(p => e.Args[p.i + 1]).ToArray() : null,
-                    e.Args.Contains("--capture-map-summary-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null);
+                    e.Args.Contains("--capture-map-summary-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null,
+                    e.Args.Contains("--capture-seasonal-qa", StringComparer.OrdinalIgnoreCase) && explicitDataRoot is not null);
             }
             else if (recordSeconds is not null) _ = AutoRecordAndExitAsync(recordSeconds.Value);
         }
@@ -624,11 +667,17 @@ public partial class App : Application
         bool captureEstateRaceChequeredQa,
         bool captureAnalysisQa = false,
         string[]? mapQaPackages = null,
-        bool captureMapSummaryQa = false)
+        bool captureMapSummaryQa = false,
+        bool captureSeasonalQa = false)
     {
         try
         {
             await Task.Delay(1800);
+            if (captureSeasonalQa)
+            {
+                await ((MainWindow)MainWindow).CaptureSeasonalQaAsync(directory);
+                return;
+            }
             if (captureMapSummaryQa)
             {
                 await ((MainWindow)MainWindow).CaptureMapSummaryQaAsync(directory);

@@ -624,6 +624,8 @@ public sealed class EstateCircuitModuleTests
                 Assert.IsNotNull(completed);
                 Assert.IsTrue(completed.ShowingPreviousLap,
                     "地产 HUD 应与普通圈速 HUD 一样，按布局设置短暂保留完成圈分段。 ");
+                Assert.AreEqual(completed.Sectors.Count - 1, completed.CurrentSector);
+                Assert.AreEqual(1d, completed.CurrentSectorProgress);
                 Assert.IsNull(completed.CumulativeHistoricalDeltaSeconds,
                     "首个有效圈尚无此前最快圈，不应伪造 Delta。 ");
 
@@ -646,6 +648,7 @@ public sealed class EstateCircuitModuleTests
                     () => module.State.ToString());
                 var firstSector = (LapHudState?)((IHudContribution)module).Snapshot;
                 Assert.IsNotNull(firstSector);
+                Assert.IsTrue(firstSector.CurrentSectorProgress is >= 0 and <= 1);
                 Assert.IsTrue(Math.Abs(firstSector.CumulativeHistoricalDeltaSeconds!.Value) < 0.5,
                     $"相同路线和节奏下，分段累计 Delta 应接近 0，实际为 {firstSector.CumulativeHistoricalDeltaSeconds:0.000}。 ");
 

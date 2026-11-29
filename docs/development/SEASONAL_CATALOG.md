@@ -1,0 +1,57 @@
+# 季节赛目录维护
+
+主窗口首次进入季节赛或首次处理赛后识别时调用 `ISeasonalCatalogSource.LoadAsync(CancellationToken)`，同一窗口复用结果。提供方返回一个完整的 `SeasonalCatalog`。读取字节流的统一入口是 `SeasonalCatalog.Read(Stream)`。[源码](../../src/LazyForza.App/Seasonal/SeasonalCatalogSource.cs)
+
+有效的 `Seasonal/catalog.json` 本地覆盖优先，应用保留原文件。正常遥测模式依次尝试 GitCode 和 GitHub，验证通过后原子替换 `Seasonal/catalog-cache.json`。近六小时的有效缓存直接使用，刷新失败时沿用缓存，无缓存时使用内置快照。模拟和回放读取本地覆盖或内置快照。重启后重新选择数据源，单位偏好保存在 `seasonal.units`。
+
+## 每期更新
+
+1. 从官方表获取新系列四季的活动、车辆要求、路线、奖励和日期。逐项核对分值和奖励门槛。活动表缺失的分值使用官方积分表或可核对的游戏截图补齐。保留来源链接，等所需字段齐全后再发布。[Forza 官方季节赛表](https://forza.net/fh6playlists)
+2. 在 `catalog.json` 末尾追加完整系列，保留旧系列、活动 ID 与用于识别的英文名称。用官方时区填写四周起止时间，按解锁顺序填七项每日挑战。逐条对齐简中路线名称，保留英文路线顺序和特技目标的原单位。[目录](../../src/LazyForza.App/Seasonal/catalog.json) · [官方赛道库](../PLAYGROUND_OFFICIAL_TRACK_CATALOG.md)
+3. 按来源核对四周总分和系列总分，在 `SeasonalCatalogTests.BundledPointsMatchWeeklyAndSeriesTotals` 增加一行。运行 `./scripts/Test-Client.ps1 -Project Integration -Configuration Release -Filter 'FullyQualifiedName~SeasonalCatalogTests'`。在隔离数据目录中检查新系列首日、最后一日、历史切换和每月劲敌分摊。
+4. 获得数据发布授权后，在 PowerShell 7 使用有权限的 GitHub CLI 登录和 GitCode 写入凭据。通过进程环境变量 `LAZYFORZA_GITCODE_TOKEN` 安全传入 GitCode 凭据，运行 `./scripts/Sync-SeasonalCatalog.ps1 -Publish`。脚本只同步组件仓库的 `seasonal/v1/catalog.json`，已相同的镜像会跳过写入。
+5. 运行 `./scripts/Sync-SeasonalCatalog.ps1`，确认匿名读取的两份内容与本地文件 SHA-256 相同。若一个镜像失败，修复后重跑。需要回退修订时，从组件仓库历史取已校验的内容，合入当前完整目录以保留系列覆盖和既有活动 ID，再同步两端。新版客户端发行时继续内置最新快照。
+
+两端 Contents API 返回 Base64 内容和字节数。每次更新后确认两端都返回完整的内联内容。客户端限制目录为 8 MiB，并拒绝缺少已知历史或缩短覆盖期的线上目录。用户完成记录留在本地数据库。[GitCode 接口](https://api.gitcode.com/api/v5/repos/Laz22y/LazyForza.Components/contents/seasonal/v1/catalog.json?ref=main) · [GitHub 接口](https://api.github.com/repos/Laz22y/LazyForza.Components/contents/seasonal/v1/catalog.json?ref=main)
+
+## JSON v1
+
+以[随程序分发的完整目录](../../src/LazyForza.App/Seasonal/catalog.json)作为可直接运行的样本。字段使用 camelCase。
+
+| 层级 | 内容 |
+| --- | --- |
+| 根对象 | `schemaVersion` 当前为整数 1。`series` 至少包含一个系列。 |
+| 系列 | `number` 为唯一正整数，可不连续。`name` 为名称，可选 `englishName`。`shared` 保存系列奖励、每月劲敌、徽章等。`seasons` 按夏、秋、冬、春排列。 |
+| 季节 | `start`、`end` 为带明确时区偏移或 Z 的 ISO 8601 时间戳，生效区间包含开始、不含结束。系列内四季首尾相接，各系列之间可有空档。`events` 可为空数组。 |
+| 活动 | 必填 `type`、`name`。`type` 沿用官方表格分类，如 `Championship`、`Daily Challenge`。`requirement`、`reward` 为显示文字。 |
+| 数值与图标 | 计分活动必须提供正整数 `points`，赛季和系列奖励必须提供正整数 `threshold`。每月劲敌仅列在 `shared`，四季共用同一条完成记录。`points` 写整个系列的分值，由客户端均分到四季。徽章、社区赠礼和历史奖励无需活动积分。`rewardKind` 支持 `car`、`cr`、`shirt`、`emote`、`horn`、`badge`、`wheel` 和通用 `info`。 |
+| 赛事与特技 | `raceType` 取公路、街头、泥地、越野、山道、直线，对应卡片配色。`routes` 保留来源表格的排列供页面展示。`restriction` 为限制条件。`target` 保留原始目标和单位，如 `128.0 mph`。 |
+| 翻译与章节 | `sourceRequirement` 保留官方要求原文，供英文显示和单位换算使用。`englishName`、`englishReward`、`englishRestriction`、`englishRoutes`、`englishChapters` 保存对应英文。中英文限制条件相同时可省略 `englishRestriction`。路线及章节的双语数组应逐项对应。`chapters` 可只收录已知章节摘要。 |
+
+填写 `routes` 时使用内置 Playground 官方赛道库的简中名称，同一位置的 `englishRoutes` 保留英文原名。每日挑战按官方解锁顺序填写。页面从季节开始时间起逐日解锁，每项显示七天有效期，始终归属原季节。已知数据范围外，页面选取最近已开始的季节；早于首期时显示首季。
+
+活动可提供长期稳定的 `activityId`。ID 在同一系列的同一季节或共享区内唯一。旧目录使用活动分类及英文名生成记录键，缺少英文名时使用主名称。更正译文时保留现有 ID 或用于识别的原有英文名。用户完成记录按系列保存在现有设置表的 `seasonal.progress.<number>` 键内，批量保存以一个系列为单位。
+
+赛后识别使用 Live 圈速分析已结算的 Playground 官方路线。环道的有效过线与紧接的会话结束可共同提供完赛证据。点到点以及环道也可使用最后一圈的官方结果或经过终点轨迹验证的补记。比赛开始、结束和处理弹窗时都须落在同一生效季节，弹窗随季节结束关闭。
+
+匹配使用实际完成的不同路线及场间状态，官网表格的排列用于展示。单人可在回到自由驾驶时换车，重复跑同一路线只计一次，集齐三条后询问。终极考验及合作锦标赛按连续开赛跟踪，车型编号与 PI 必须一致。仅在第一场直接接到第二场、第二场完赛后返回自由驾驶时允许两场询问。两条路线同时符合多个活动时，保留手动标记入口。连续打到第三场时，等第三场返回自由驾驶再询问。用户确认后保存，与季节赛页面共用记录。
+
+## S01–S07 积分来源
+
+内置目录覆盖 S01–S07 共 616 条记录。活动、门槛、车型和路线以 Forza 官网为底稿。官网总表缺少的逐活动积分按照各周实机记录补齐，并核对每季和整个系列的可得总分。简中活动文本根据英文整理，原始量值有疑义时保留来源单位。[官方活动表](https://forza.net/fh6playlists) · [S07 春季官方积分表](https://cdn.forza.net/strapi-uploads/assets/FH_6_S07_Festival_Playlist_Spring_1920x1080_83c6c81cf4.png)
+
+| 系列 | 夏季 | 秋季 | 冬季 | 春季 |
+| --- | --- | --- | --- | --- |
+| S01 | [夏](https://www.reddit.com/r/forza/comments/1tjpqfe/fh6_summer_information_thread_series_1/) | [秋](https://www.reddit.com/r/forza/comments/1tq82sn/fh6_autumn_information_thread_series_1/) | [冬](https://www.reddit.com/r/forza/comments/1twtlsa/fh6_winter_information_thread_series_1/) | [春](https://www.reddit.com/r/forza/comments/1u33h19/fh6_spring_information_thread_series_1/) |
+| S02 | [夏](https://www.reddit.com/r/forza/comments/1u999zh/fh6_summer_information_thread_series_2/) | [秋](https://www.reddit.com/r/forza/comments/1ufexq5/fh6_autumn_information_thread_series_2/) | [冬](https://www.reddit.com/r/forza/comments/1uln8z3/fh6_winter_information_thread_series_2/) | [春](https://www.reddit.com/r/forza/comments/1urupdr/fh6_spring_information_thread_series_2/) |
+| S03 | [夏](https://www.reddit.com/r/forza/comments/1uy8nse/fh6_summer_information_thread_series_3/) | [秋](https://www.reddit.com/r/forza/comments/1v4jg6w/fh6_autumn_information_thread_series_3/) | [冬](https://www.reddit.com/r/forza/comments/1vazkqv/fh6_winter_information_thread_series_3/) | [春](https://www.reddit.com/r/forza/comments/1vh9nn7/fh6_spring_information_thread_series_3/) |
+| S04 | [夏](https://www.reddit.com/r/forza/comments/1vnfrtd/fh6_summer_information_thread_series_4/) | [秋](https://www.reddit.com/r/forza/comments/1vtmzy4/fh6_autumn_information_thread_series_4/) | [冬](https://www.reddit.com/r/forza/comments/1vzy764/fh6_winter_information_thread_series_4/) | [春](https://www.reddit.com/r/forza/comments/1w6a0c8/fh6_spring_information_thread_series_4/) |
+| S05 | [夏](https://www.reddit.com/r/forza/comments/1wcqf8s/fh6_summer_information_thread_series_5/) | [秋](https://www.reddit.com/r/forza/comments/1wiwssd/fh6_autumn_information_thread_series_5/) | [冬](https://www.reddit.com/r/forza/comments/1wp7bpn/fh6_winter_information_thread_series_5/) | [春](https://www.reddit.com/r/forza/comments/1wv3l9z/fh6_spring_information_thread_series_5/) |
+| S06 | [夏](https://www.reddit.com/r/forza/comments/1x0vf1q/fh6_summer_information_thread_series_6/) | [秋](https://www.reddit.com/r/forza/comments/1x6rf73/fh6_autumn_information_thread_series_6/) | [冬](https://www.reddit.com/r/forza/comments/1xcm2gy/fh6_winter_information_thread_series_6/) | [春](https://www.reddit.com/r/forza/comments/1xio2fd/fh6_spring_information_thread_series_6/) |
+| S07 | [夏](https://www.reddit.com/r/forza/comments/1xonahi/fh6_summer_information_thread_series_7/) | [秋](https://www.reddit.com/r/forza/comments/1xugrps/fh6_autumn_information_thread_series_7/) | [冬](https://www.reddit.com/r/forza/comments/1y0dt7w/fh6_winter_information_thread_series_7/) | [春](https://www.reddit.com/r/forza/comments/1y651qt/fh6_spring_information_thread_series_7/) |
+
+S01 秋季 Highway Jump 和 S02 秋季 Mt. Fuji View 均为 2 分，单项以实机攻略及周总分交叉核对。官网总表漏列的 S03 秋季第七项每日挑战按 7 月 29 日实机记录补入。[S01 秋季实机攻略](https://lights-to-flag.com/fh6-series1-autumn-20260528/) · [S02 秋季实机攻略](https://lights-to-flag.com/fh6-series-2-autumn-playlist-20260625/) · [7 月 29 日实机攻略](https://forzafactory.com/festival_playlists/forza-horizon-6-rushing-to-the-finish-rush-event-guide/) · [S03 秋季实机攻略](https://lights-to-flag.com/fh6-series-3-autumn-playlist-20260723/)
+
+## 验证
+
+`SeasonalCatalogTests` 通过主程序程序集验证内置资源、外部快照、日期边界及回退。独立项目 `tests/LazyForza.SeasonalPreview.Tests` 验证同一份 WPF 页面源码的跨周切换、历史浏览、单位切换及动效状态。

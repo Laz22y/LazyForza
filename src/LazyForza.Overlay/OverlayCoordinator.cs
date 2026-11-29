@@ -11,6 +11,8 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
     private readonly object contributionSync = new();
     private IHudContribution[] orderedContributions = [];
     private TelemetryOverlayWindow? window;
+    private SeasonalFinishWindow? seasonalFinish;
+    private bool editingLayout;
     private OverlayLayout layout;
     private bool disposed;
 
@@ -80,7 +82,22 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             window?.ApplyLayout(layout);
+            if (layout.SeasonalFinishHud?.Enabled != true) seasonalFinish?.Close();
         });
+    }
+
+    public bool ShowSeasonalFinish(SeasonalFinishPrompt prompt, ForzaHorizonWindowInfo target,
+        Func<bool, bool> reply, bool preview = false, DateTimeOffset? expiresAt = null)
+    {
+        if (disposed || editingLayout || seasonalFinish is not null) return false;
+        var settings = SeasonalFinishHudSettings.Normalize(layout.SeasonalFinishHud);
+        if (!preview && !settings.Enabled) return false;
+        var popup = new SeasonalFinishWindow(prompt, settings, target, layout.ReduceMotion, reply, expiresAt);
+        popup.Closed += (_, _) => seasonalFinish = null;
+        seasonalFinish = popup;
+        if (popup.TryPresent()) return true;
+        popup.Close();
+        return false;
     }
 
     public OverlayLayout? EditLayout(
@@ -93,6 +110,8 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
             throw new InvalidOperationException("Overlay layout editing must start on the UI thread.");
 
         var wasVisible = window?.IsVisible == true;
+        seasonalFinish?.Close();
+        editingLayout = true;
         window?.Hide();
         try
         {
@@ -109,6 +128,7 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
         }
         finally
         {
+            editingLayout = false;
             if (window is not null)
             {
                 window.ApplyLayout(layout);
@@ -121,6 +141,7 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        seasonalFinish?.Close();
         if (window is not null)
         {
             layout = window.CaptureLayout();
@@ -152,6 +173,25 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
                 previewEstateRaceFinished,
                 previewEstateRaceChequered);
         });
+    }
+
+    public static void CaptureSeasonalFinishPng(string path, bool saved = false)
+    {
+        var surface = SeasonalFinishSurface.Preview();
+        if (saved)
+        {
+            surface.State = SeasonalFinishState.Saved;
+            surface.Elapsed = .46;
+        }
+        surface.Measure(new Size(surface.Width, surface.Height));
+        surface.Arrange(new Rect(0, 0, surface.Width, surface.Height));
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            (int)surface.Width, (int)surface.Height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(surface);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var stream = System.IO.File.Create(path);
+        encoder.Save(stream);
     }
 
     private void EnsureWindow()

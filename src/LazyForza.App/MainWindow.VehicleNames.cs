@@ -11,11 +11,17 @@ internal sealed partial class MainWindow
     private string? vehicleNameUpdateStatus;
     private Action? refreshVehicleNameSettings;
 
-    public async Task CheckStartupUpdatesAsync()
+    public async Task CheckStartupUpdatesAsync(bool checkVehicleNames = true, Task? startupActivation = null)
     {
         await CheckForUpdatesOnStartupAsync();
-        if (!lifetimeCancellation.IsCancellationRequested)
+        if (checkVehicleNames && !lifetimeCancellation.IsCancellationRequested)
             await CheckVehicleNamesAsync(manual: false);
+        if (startupActivation is not null)
+        {
+            try { await startupActivation; }
+            catch (Exception error) { updateManager.ReportFailure("Startup file activation failed", error); }
+        }
+        whatsNewStartupChecksFinished = true;
     }
 
     private Border BuildVehicleNameSettingsCard()

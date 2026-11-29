@@ -29,7 +29,9 @@ public sealed class AboutPageTests
             ? ReleaseHistoryClient.Parse(File.ReadAllText(fixture), UpdateSourceKind.GitHub, false)
             : new[] { new ReleaseAnnouncement("v1.5.3", "LazyForza 1.5.3 · Radio Check", "## 简体中文\n- 语音比赛工程师\n- 弯道分析\n## English\n- Race engineer\n- Corner analysis", DateTimeOffset.UtcNow, false, UpdateSourceKind.GitHub) };
         var opened = new List<string>();
-        var page = new AboutPage(opened.Add, new(DateTimeOffset.UtcNow, releases, IsComplete: true), _ => throw new AssertFailedException("Fresh cached history must not trigger another request."))
+        var openedHighlights = 0;
+        var page = new AboutPage(opened.Add, new(DateTimeOffset.UtcNow, releases, IsComplete: true),
+            _ => throw new AssertFailedException("Fresh cached history must not trigger another request."), () => openedHighlights++)
         { Background = (Brush)Application.Current.Resources["WindowBrush"], Width = width, Height = 1050 };
         using var host = new HwndSource(new HwndSourceParameters("About page layout")
         { Width = width, Height = 1050, WindowStyle = unchecked((int)0x80000000) });
@@ -39,6 +41,9 @@ public sealed class AboutPageTests
         Assert.IsTrue(page.IsLoaded);
         Assert.AreEqual(0, page.ScrollableWidth, .5);
         var buttons = Descendants<Button>(page).ToArray();
+        var highlights = buttons.Single(button => AutomationProperties.GetName(button) == (language == "en" ? "What's new" : "新功能"));
+        highlights.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.AreEqual(1, openedHighlights);
         foreach (var button in buttons.Where(button => button.ToolTip is string))
         {
             Assert.IsFalse(string.IsNullOrEmpty(AutomationProperties.GetName(button)));

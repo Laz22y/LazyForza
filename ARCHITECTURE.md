@@ -40,6 +40,7 @@ EstateRaceModule <-> LazyForza.RaceServer protocol v2
 - `LazyForza.Update`：更新查询、下载和更新包完整性验证；
 - `LazyForza.Speech`：可替换的合成／播放契约、有界 PCM、原创无线电音和可取消输出；不依赖 WPF、网络 SDK 或赛事状态；
 - `LazyForza.App`：WPF Fluent 风格主壳、编译期可信模块目录、导航、设置与诊断；
+  季节赛页面与版本化目录位于 `src/LazyForza.App/Seasonal`，首次进入时通过 `ISeasonalCatalogSource` 异步取得快照。独立预览在编译时链接同一组 WPF 源文件。两端分别提供时钟和单位偏好存储。[数据接口说明](docs/development/SEASONAL_CATALOG.md)。
 - `tools/*`：官方赛道目录生成、性能门禁和地产诊断工具，不参与产品运行时依赖。
 - `LazyForza.Maps`：原始世界 X/Z 与地图像素的转换、区域多边形与选区、TrackTemplate 轨迹投影、地图包读取、视野与定位状态；仅依赖 Domain，不接收 UDP。
 - `LazyForza.Maps.Wpf`：按视野加载分块、共享解码缓存、区域与赛道覆盖层、地图控件和供 MapVerify 使用的地图 Overlay；主程序地图页与独立 MapVerify 工具共用显示组件。区域多边形及选区位于 `Maps`，按世界 X/Z 投影；赛道使用 `TrackTemplate` 投影。区域和赛道独立选择，标准地图和道路简图共用坐标、地图包与渲染接口。道路图层提取、压缩制作与比较位于工具层。
@@ -79,9 +80,11 @@ EstateRaceModule <-> LazyForza.RaceServer protocol v2
 
 ## Overlay
 
-WPF `AllowsTransparency=True` 提供逐像素 alpha；`WindowStyle=None` 去除标题栏；Win32 扩展样式添加 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`，锁定布局时再添加 `WS_EX_TRANSPARENT`。`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`。渲染由 `CompositionTarget.Rendering` 驱动并以 `FrameRateLimiter` 限制到最多 60 Hz。
+WPF `AllowsTransparency=True` 提供逐像素 alpha，`WindowStyle=None` 去除标题栏。运行时 HUD 使用 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT`，并通过 `WM_MOUSEACTIVATE` 和 `WM_NCHITTEST` 保持不激活及点击穿透。HUD 显示、应用布局、收到显示或 DPI 变化通知，以及检测到原生窗口退出置顶层后，都会检查原生置顶状态。缺少 `WS_EX_TOPMOST` 时通过 `SetWindowPos(HWND_TOPMOST)` 恢复，保留窗口位置、大小和焦点。渲染由 `CompositionTarget.Rendering` 驱动并以 `FrameRateLimiter` 限制到最多 60 Hz。
 
-Dashboard 和 Lap 是两个独立 `IHudContribution`。两者同时存在时共享同一弧心；只有 Lap 时 Overlay 改用紧凑独立面板。位置、缩放、不透明度、显示器标识、点击穿透、锁定、减少动态、加速度跟随开关/强度及全部 HUD 等待与淡入淡出时间保存在 `OverlayLayout`。`DashboardHudDynamics` 负责可测试的静止判定、透明度过渡与加速度弹簧状态；`LapHudDynamics` 对持续无匹配证据计时，淡出后按 `CompetitionSessionId` 锁定到比赛结束。菜单、暂停和回转沿用同一会话 ID，不会解除锁定。窗口仍保持透明、置顶、穿透，业务模块不直接操纵窗口。
+Dashboard 和 Lap 是两个独立 `IHudContribution`。经典皮肤同时显示两者时共享同一弧心；只有 Lap 时 Overlay 改用紧凑独立面板。位置、缩放、不透明度、显示器标识、点击穿透、锁定、减少动态、加速度跟随开关/强度及全部 HUD 等待与淡入淡出时间保存在 `OverlayLayout`。`DashboardHudDynamics` 负责可测试的静止判定、透明度过渡与加速度弹簧状态；`LapHudDynamics` 对持续无匹配证据计时，淡出后按 `CompetitionSessionId` 锁定到比赛结束。菜单、暂停和回转沿用同一会话 ID，不会解除锁定。窗口仍保持透明、置顶、穿透，业务模块不直接操纵窗口。
+
+仪表盘由 `TelemetryHudThemes` 提供经典与 FORMULA 皮肤，`OverlayLayout.DashboardThemeId` 选择单一皮肤，两套部件布局分别持久化。经典与 FORMULA 圈速 HUD 使用独立显示开关、位置、缩放和吸附状态，消费同一份 `LapHudState`；显示切换不修改模块或参考数据。旧布局默认只启用经典圈速 HUD；旧 `LapThemeId=formula` 迁移为只启用 FORMULA，并保留旧位置、大小与吸附状态。未知皮肤 ID 保留并回退经典绘制。FORMULA 使用紧凑画布比例，布局编辑器和运行窗口共用 `OverlayLayoutGeometry.BaseSize`；吸附时新圈速面板位于仪表盘上方，经典面板已吸附时进一步向上排列。`LapHudState` 分别提供当前遥测圈号、本场上一圈、选定参考圈、有效计时状态和按原始路线投影计算的段内进度，历史记录数不作为当前圈号。`FormulaLapPresentation` 只控制有效 Delta 的接入、退场与覆盖动画，不选择参考或计算成绩；它按已有分段用时限制提示时长并保留圈时可见间隔，过密触发不排队，不改变模块的差值可用性。无有效值时不保留 Delta 区域，三个分段槽滚动展示真实段号，指示标沿当前段进度条移动。
 
 地产 HUD 的主题由 `HudSurface.Themes.cs` 中的编译期注册表管理，`EstateRaceHudThemes` 向设置页提供同一份主题目录。各 `EstateRaceHudWidgetPlacement.ThemeId` 保存稳定 ID，当前仅注册 `classic`。新增主题应注册新 ID 和渲染器，复用已有组件状态、可见性、赛事阶段隔离和动画控制；不加载外部主题 DLL，也不复制赛事规则。设置页按目录生成逐组件选择器；仅有经典且无未知主题配置时收起主题列。
 

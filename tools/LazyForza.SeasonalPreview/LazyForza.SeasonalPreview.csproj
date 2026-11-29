@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF><PlatformTarget>x64</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../src/LazyForza.App/Assets/LazyForza.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LazyForza.SeasonalPreview.Tests" />
+    <Page Include="../../src/LazyForza.App/Themes/Controls.xaml" Link="Themes/Controls.xaml" />
+    <Compile Include="../../src/LazyForza.App/RoundedContent.cs" Link="Themes/RoundedContent.cs" />
+    <Resource Include="../../src/LazyForza.App/Assets/LazyForzaWordmark.png" Link="Assets/LazyForzaWordmark.png" />
+    <Compile Include="../../src/LazyForza.App/Seasonal/*.cs" Link="Seasonal/%(Filename)%(Extension)" />
+    <Page Include="../../src/LazyForza.App/Seasonal/SeasonalPicker.xaml" Link="Seasonal/SeasonalPicker.xaml" />
+    <EmbeddedResource Include="../../src/LazyForza.App/Seasonal/catalog.json" LogicalName="LazyForza.Seasonal.Catalog" />
+  </ItemGroup>
+</Project>

@@ -7,12 +7,14 @@ namespace LazyForza.App;
 
 internal sealed partial class MainWindow
 {
+    private bool checkingApplicationUpdateManually;
+
     private Border BuildUpdateSettingsCard()
     {
         var panel = new Grid();
         panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        for (var index = 0; index < 4; index++)
+        for (var index = 0; index < 5; index++)
             panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         panel.Children.Add(Label("应用更新", 17, FontWeights.SemiBold));
@@ -98,6 +100,17 @@ internal sealed partial class MainWindow
             updateStatus.Text = UpdateStatusText();
         };
 
+        var whatsNew = new CheckBox
+        {
+            Content = AppLocalization.Text("settings.update.showWhatsNew", "更新后显示新功能"),
+            IsChecked = WhatsNewAutoShow,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        whatsNew.Click += (_, _) => WhatsNewAutoShow = whatsNew.IsChecked == true;
+        Grid.SetRow(whatsNew, 3);
+        Grid.SetColumnSpan(whatsNew, 2);
+        panel.Children.Add(whatsNew);
+
         var checkNow = new Button
         {
             Content = "立即检查",
@@ -106,6 +119,8 @@ internal sealed partial class MainWindow
         };
         checkNow.Click += async (_, _) =>
         {
+            if (checkingApplicationUpdateManually) return;
+            checkingApplicationUpdateManually = true;
             checkNow.IsEnabled = false;
             updateStatus.Text = AppLocalization.Format(
                 "settings.update.checking",
@@ -147,10 +162,11 @@ internal sealed partial class MainWindow
             }
             finally
             {
+                checkingApplicationUpdateManually = false;
                 checkNow.IsEnabled = true;
             }
         };
-        Grid.SetRow(checkNow, 3);
+        Grid.SetRow(checkNow, 4);
         Grid.SetColumnSpan(checkNow, 2);
         panel.Children.Add(checkNow);
         return Card(panel);

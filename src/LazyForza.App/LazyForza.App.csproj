@@ -5,10 +5,12 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <!-- Release names belong to an exact version; version overrides must not inherit an older name. -->
     <ReleaseNameZh Condition="'$(Version)' == '1.6.0'">地图更新</ReleaseNameZh>
     <ReleaseNameEn Condition="'$(Version)' == '1.6.0'">Map Update</ReleaseNameEn>
+    <ReleaseNameZh Condition="'$(Version)' == '1.6.1'">Playlist Update</ReleaseNameZh>
+    <ReleaseNameEn Condition="'$(Version)' == '1.6.1'">Playlist Update</ReleaseNameEn>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\LazyForza.ico</ApplicationIcon>
   </PropertyGroup>
@@ -21,8 +23,10 @@
   <ItemGroup>
     <Resource Include="Assets\LazyForza.png" />
     <Resource Include="Assets\LazyForzaWordmark.png" />
+    <Resource Include="Assets\WhatsNew\*.png" />
     <Resource Include="..\..\website\assets\github.png" Link="Assets\github.png" />
     <Resource Include="..\..\website\assets\gitcode.png" Link="Assets\gitcode.png" />
+    <EmbeddedResource Include="Seasonal/catalog.json" LogicalName="LazyForza.Seasonal.Catalog" />
     <EmbeddedResource Include="Localization\*.json" />
     <EmbeddedResource Include="Assets\estate-peer-component.json" LogicalName="LazyForza.EstatePeer.ComponentCatalog" Condition="Exists('Assets\estate-peer-component.json')" />
     <EmbeddedResource Include="Assets\estate-peer-signing-public.pem" LogicalName="LazyForza.EstatePeer.ComponentPublicKey" />

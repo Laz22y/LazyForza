@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Automation;
+using System.Windows.Threading;
 using LazyForza.Domain;
 using LazyForza.Overlay;
 
@@ -9,6 +10,9 @@ namespace LazyForza.App;
 
 internal sealed partial class MainWindow
 {
+    private bool hudLayoutExpanded = true;
+    private bool hudDynamicsExpanded;
+    private bool seasonalFinishHudExpanded;
     private sealed record HudThemeChoice(string Id, string Name)
     {
         public override string ToString() => Name;
@@ -16,28 +20,20 @@ internal sealed partial class MainWindow
 
     private UIElement BuildHudSettings()
     {
+        var reveal = hudSettingsToReveal;
+        hudSettingsToReveal = null;
+        if (reveal == WhatsNewAction.ConfigureFormulaHud) hudAppearanceExpanded = true;
+        if (reveal == WhatsNewAction.ConfigureSeasonalFinish) seasonalFinishHudExpanded = true;
         var current = overlay.CurrentLayout;
-        var currentDashboardBounds = OverlayLayoutGeometry.Bounds(
-            current,
-            OverlayHudKind.Dashboard);
-        var currentLapBounds = OverlayLayoutGeometry.Bounds(
-            current,
-            OverlayHudKind.Lap);
-        var currentDriftBounds = OverlayLayoutGeometry.Bounds(
-            current,
-            OverlayHudKind.Drift);
         var currentDashboardWidgets = DashboardWidgetLayoutSettings.Normalize(
-            current.DashboardWidgets);
+            current.DashboardWidgets, current.DashboardThemeId);
         var currentEstateRaceWidgets = EstateRaceHudLayoutSettings.Normalize(
             current.EstateRaceWidgets);
-        var dashboardWidgetKinds = Enum.GetValues<DashboardWidgetKind>();
         var estateRaceWidgetKinds = Enum.GetValues<EstateRaceHudWidgetKind>();
-        var visibleDashboardWidgetCount = dashboardWidgetKinds
-            .Count(kind => currentDashboardWidgets.Get(kind).IsVisible);
-        var visibleEstateRaceWidgetCount = estateRaceWidgetKinds
-            .Count(kind => currentEstateRaceWidgets.Get(kind).IsVisible);
         var controls = new StackPanel();
         controls.Children.Add(BuildHudProfiles());
+        var hudDisplay = new StackPanel();
+        var hudLayout = new StackPanel();
         var hudAppearance = new StackPanel();
         var hudComponents = new StackPanel();
         var hudOpacity = new StackPanel();
@@ -48,28 +44,8 @@ internal sealed partial class MainWindow
         overlayHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var headerText = new StackPanel();
         headerText.Children.Add(Label("Overlay 设置", 17, FontWeights.SemiBold));
-        var overlaySummary = Label(
-            AppLocalization.Format(
-                "settings.overlay.summary",
-                "仪表盘 {0:0} × {1:0} · 圈速 {2:0} × {3:0} · 漂移 {4:0} × {5:0} · 仪表盘部件 {6}/{7} · 赛事部件 {8}/{9} · {10} · 不透明度 {11:P0} · {12}",
-                currentDashboardBounds.Width,
-                currentDashboardBounds.Height,
-                currentLapBounds.Width,
-                currentLapBounds.Height,
-                currentDriftBounds.Width,
-                currentDriftBounds.Height,
-                visibleDashboardWidgetCount,
-                dashboardWidgetKinds.Length,
-                visibleEstateRaceWidgetCount,
-                estateRaceWidgetKinds.Length,
-                AppLocalization.Literal(current.LapHudAttachedToDashboard ? "已吸附" : "独立布局"),
-                current.Opacity,
-                current.MonitorId),
-            11, FontWeights.Normal, "MutedBrush");
-        overlaySummary.Margin = new Thickness(0, 3, 0, 0);
-        headerText.Children.Add(overlaySummary);
         var interactionNote = Label(
-            "运行时始终点击穿透且不可移动；位置与大小只在布局编辑器中调整。",
+            "运行时点击穿透；拖动位置请使用布局编辑器。",
             10,
             FontWeights.Normal,
             "MutedBrush");
@@ -115,7 +91,7 @@ internal sealed partial class MainWindow
         headerActions.Children.Add(resetDefaults);
         Grid.SetColumn(headerActions, 1);
         overlayHeader.Children.Add(headerActions);
-        hudAppearance.Children.Add(overlayHeader);
+        controls.Children.Add(overlayHeader);
 
         var primarySettings = new Grid { Margin = new Thickness(0, 0, 0, 10) };
         primarySettings.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -123,8 +99,25 @@ internal sealed partial class MainWindow
         primarySettings.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var appearance = new StackPanel();
+        var dashboardTheme = AddDrivingTheme(appearance,
+            AppLocalization.Text("settings.hud.dashboardSkin", "仪表盘皮肤"), current.DashboardThemeId, "hud-dashboard-theme");
+        primarySettings.Children.Add(appearance);
+        var lapDisplay = new StackPanel();
+        lapDisplay.Children.Add(Label("圈速 HUD", 11, FontWeights.SemiBold));
+        var classicLapVisible = new CheckBox { Content = AppLocalization.Literal("经典圈速 HUD"),
+            IsChecked = OverlayLayoutGeometry.IsEnabled(current, OverlayHudKind.Lap), Margin = new Thickness(0, 10, 0, 8) };
+        var formulaLapVisible = new CheckBox { Content = AppLocalization.Literal("FORMULA 圈速 HUD"),
+            IsChecked = OverlayLayoutGeometry.IsEnabled(current, OverlayHudKind.FormulaLap), Margin = new Thickness(0, 0, 0, 8) };
+        AutomationProperties.SetAutomationId(classicLapVisible, "hud-classic-lap-visible");
+        AutomationProperties.SetAutomationId(formulaLapVisible, "hud-formula-lap-visible");
+        classicLapVisible.ToolTip = AppLocalization.Literal("显示原有分段环与差值提示。");
+        formulaLapVisible.ToolTip = AppLocalization.Literal("显示圈时、Delta 与滚动分段。");
+        lapDisplay.Children.Add(classicLapVisible); lapDisplay.Children.Add(formulaLapVisible);
+        Grid.SetColumn(lapDisplay, 2); primarySettings.Children.Add(lapDisplay);
+        hudDisplay.Children.Add(primarySettings);
+        var sizeItems = new UniformGrid { Columns = 2 };
         var dashboardScale = AddValueSlider(
-            appearance, "仪表盘 HUD 精确缩放", "按 1% 调整，并保持仪表盘中心点不变", current.Scale,
+            sizeItems, "仪表盘大小", "", current.Scale,
             OverlayScaleSettings.Minimum,
             OverlayScaleSettings.Maximum,
             OverlayScaleSettings.Step,
@@ -132,7 +125,7 @@ internal sealed partial class MainWindow
         dashboardScale.SmallChange = OverlayScaleSettings.Step;
         dashboardScale.LargeChange = 0.05;
         var lapScale = AddValueSlider(
-            appearance, "圈速 HUD 精确缩放", "按 1% 调整，并保持圈速 HUD 中心点不变",
+            sizeItems, "经典圈速 HUD 大小", "",
             current.LapHudScale ?? current.Scale,
             OverlayScaleSettings.Minimum,
             OverlayScaleSettings.Maximum,
@@ -140,10 +133,13 @@ internal sealed partial class MainWindow
             value => value.ToString("P0"));
         lapScale.SmallChange = OverlayScaleSettings.Step;
         lapScale.LargeChange = 0.05;
+        var formulaLapScale = AddValueSlider(sizeItems, "FORMULA 圈速 HUD 大小", "", current.FormulaLapHudScale ?? current.Scale,
+            OverlayScaleSettings.Minimum, OverlayScaleSettings.Maximum, OverlayScaleSettings.Step, value => value.ToString("P0"));
+        formulaLapScale.SmallChange = OverlayScaleSettings.Step; formulaLapScale.LargeChange = .05;
         var driftScale = AddValueSlider(
-            appearance,
-            "漂移 HUD 精确缩放 · 实验性",
-            "按 1% 调整，并保持漂移 HUD 中心点不变",
+            sizeItems,
+            "漂移 HUD 大小 · 实验性",
+            "",
             current.DriftHudScale ?? current.Scale,
             OverlayScaleSettings.Minimum,
             OverlayScaleSettings.Maximum,
@@ -169,11 +165,18 @@ internal sealed partial class MainWindow
             FontWeights.Normal,
             "MutedBrush");
         monitor.Margin = new Thickness(0, 0, 0, 4);
-        appearance.Children.Add(monitor);
-        primarySettings.Children.Add(SettingGroup(
-            "外观",
-            "分别调整三个主 HUD；地产赛事部件在可视化布局编辑器中独立缩放。",
-            appearance));
+        hudLayout.Children.Add(sizeItems);
+        hudLayout.Children.Add(monitor);
+        void RefreshLapControls()
+        {
+            lapScale.IsEnabled = classicLapVisible.IsChecked == true;
+            formulaLapScale.IsEnabled = formulaLapVisible.IsChecked == true;
+        }
+        classicLapVisible.Checked += (_, _) => RefreshLapControls();
+        classicLapVisible.Unchecked += (_, _) => RefreshLapControls();
+        formulaLapVisible.Checked += (_, _) => RefreshLapControls();
+        formulaLapVisible.Unchecked += (_, _) => RefreshLapControls();
+        RefreshLapControls();
 
         var interaction = new StackPanel();
         var toggleRow = new WrapPanel { Margin = new Thickness(-4, -2, 0, 8) };
@@ -220,9 +223,7 @@ internal sealed partial class MainWindow
             "透明度与动态",
             "调节整体可见度、赛事底板与动态效果。",
             interaction);
-        Grid.SetColumn(interactionGroup, 2);
-        primarySettings.Children.Add(interactionGroup);
-        hudAppearance.Children.Add(primarySettings);
+        hudAppearance.Children.Add(interactionGroup);
 
         var dashboardComponentItems = new[]
         {
@@ -245,6 +246,7 @@ internal sealed partial class MainWindow
                 Padding = new Thickness(10, 6, 10, 6),
                 MinWidth = 106
             };
+            AutomationProperties.SetAutomationId(toggle, "hud-widget-" + kind);
             void RefreshComponentToggle() => toggle.Content = AppLocalization.Format(
                 "settings.hud.componentToggle",
                 "{0}：{1}",
@@ -417,14 +419,23 @@ internal sealed partial class MainWindow
             "调整 HUD 的等待、保留和淡入淡出时间。",
             timingItems));
 
+        var displaySection = SettingsSectionExpander(
+            AppLocalization.Text("settings.hud.display", "显示内容"),
+            AppLocalization.Text("settings.hud.displayDetail", "选择仪表盘皮肤，分别开关两种圈速 HUD。"),
+            hudDisplay,
+            hudAppearanceExpanded,
+            expanded => hudAppearanceExpanded = expanded);
+        if (reveal == WhatsNewAction.ConfigureFormulaHud)
+            RevealHudSettingsOnLoad(displaySection, dashboardTheme);
+        controls.Children.Add(displaySection);
+        controls.Children.Add(SettingsSectionExpander(
+            AppLocalization.Text("settings.hud.layoutSize", "布局与大小"),
+            AppLocalization.Text("settings.hud.layoutSizeDetail", "各 HUD 独立缩放；位置在布局编辑器中调整。"),
+            hudLayout, hudLayoutExpanded, expanded => hudLayoutExpanded = expanded));
         controls.Children.Add(SettingsSectionExpander(
             AppLocalization.Text("settings.hud.appearance", "外观与动态"),
-            AppLocalization.Text(
-                "settings.hud.appearanceDetail",
-                "布局、缩放、不透明度和动态效果。"),
-            hudAppearance,
-            hudAppearanceExpanded,
-            expanded => hudAppearanceExpanded = expanded));
+            AppLocalization.Text("settings.hud.dynamicsDetail", "透明度、加速度跟随与动态效果。"),
+            hudAppearance, hudDynamicsExpanded, expanded => hudDynamicsExpanded = expanded));
         controls.Children.Add(SettingsSectionExpander(
             AppLocalization.Text("settings.hud.components", "部件显示"),
             AppLocalization.Text(
@@ -450,12 +461,49 @@ internal sealed partial class MainWindow
             hudTimingExpanded,
             expanded => hudTimingExpanded = expanded));
 
+        var seasonal = SeasonalFinishHudSettings.Normalize(current.SeasonalFinishHud);
+        var seasonalItems = new StackPanel();
+        var seasonalEnabled = new CheckBox
+        {
+            Content = AppLocalization.Text("settings.hud.seasonalEnabled", "显示赛后确认弹窗"),
+            IsChecked = seasonal.Enabled, Margin = new(0, 0, 0, 10)
+        };
+        seasonalItems.Children.Add(seasonalEnabled);
+        var seasonalScale = AddValueSlider(seasonalItems,
+            AppLocalization.Text("settings.hud.seasonalSize", "弹窗大小"), "", seasonal.Scale,
+            OverlayScaleSettings.Minimum, OverlayScaleSettings.Maximum, .05, value => value.ToString("P0"));
+        var seasonalOpacity = AddValueSlider(seasonalItems,
+            AppLocalization.Text("settings.hud.seasonalOpacity", "弹窗不透明度"), "", seasonal.Opacity,
+            .25, 1, .05, value => value.ToString("P0"));
+        var seasonalSeconds = AddTimeSlider(seasonalItems,
+            AppLocalization.Text("settings.hud.seasonalSeconds", "弹窗显示时间"), seasonal.Seconds,
+            SeasonalFinishHudSettings.MinimumSeconds, SeasonalFinishHudSettings.MaximumSeconds, 1);
+        var seasonalPreview = new Button
+        {
+            Content = AppLocalization.Text("settings.hud.seasonalPreview", "预览弹窗"),
+            HorizontalAlignment = HorizontalAlignment.Left, Padding = new(10, 4, 10, 4)
+        };
+        seasonalPreview.Click += async (_, _) => await PreviewSeasonalFinishAsync();
+        seasonalItems.Children.Add(seasonalPreview);
+        var seasonalSection = SettingsSectionExpander(
+            AppLocalization.Text("settings.hud.seasonalTitle", "季节赛 · 赛后确认"),
+            AppLocalization.Text("settings.hud.seasonalDetail", "在布局编辑器中拖动位置。"),
+            seasonalItems, seasonalFinishHudExpanded, expanded => seasonalFinishHudExpanded = expanded);
+        if (reveal == WhatsNewAction.ConfigureSeasonalFinish)
+            RevealHudSettingsOnLoad(seasonalSection, seasonalEnabled);
+        controls.Children.Add(seasonalSection);
+
         var applyStatus = AutoApplyStatus();
         controls.Children.Insert(0, applyStatus);
+        var syncingControls = false;
+        var lastDashboardScale = dashboardScale.Value;
+        var lastLapScale = lapScale.Value;
+        var lastFormulaScale = formulaLapScale.Value;
+        var lastDriftScale = driftScale.Value;
         var automatic = AutoApplySettings(controls, async () =>
         {
             var dashboardWidgets = DashboardWidgetLayoutSettings.Normalize(
-                overlay.CurrentLayout.DashboardWidgets);
+                overlay.CurrentLayout.DashboardWidgets, overlay.CurrentLayout.DashboardThemeId);
             foreach (var (kind, toggle) in componentToggles)
             {
                 var placement = dashboardWidgets.Get(kind);
@@ -496,34 +544,76 @@ internal sealed partial class MainWindow
                 DashboardWidgets = dashboardWidgets,
                 EstateRaceWidgets = estateRaceWidgets
             };
-            next = OverlayLayoutGeometry.ScaleAroundCenter(
-                next,
-                OverlayHudKind.Dashboard,
-                dashboardScale.Value);
-            next = OverlayLayoutGeometry.ScaleAroundCenter(
-                next,
-                OverlayHudKind.Lap,
-                lapScale.Value);
-            next = OverlayLayoutGeometry.ScaleAroundCenter(
-                next,
-                OverlayHudKind.Drift,
-                driftScale.Value);
-            if (overlay.CurrentLayout.LapHudAttachedToDashboard &&
-                Math.Abs(dashboardScale.Value - lapScale.Value) <
-                OverlayScaleSettings.Step / 2)
-                next = OverlayLayoutGeometry.AttachLapToDashboard(next);
+            next = next with
+            {
+                SeasonalFinishHud = SeasonalFinishHudSettings.Normalize(next.SeasonalFinishHud) with
+                {
+                    Enabled = seasonalEnabled.IsChecked == true, Scale = seasonalScale.Value,
+                    Opacity = seasonalOpacity.Value, Seconds = seasonalSeconds.Value
+                }
+            };
+            next = next with { ShowClassicLapHud = classicLapVisible.IsChecked == true, ShowFormulaLapHud = formulaLapVisible.IsChecked == true };
+            if (next.ShowFormulaLapHud == true && (next.FormulaLapHudLeft is null || next.FormulaLapHudTop is null))
+                next = PositionNewFormulaLap(next);
+            var themeChanged = dashboardTheme.SelectedValue is string chosen && !string.Equals(chosen, next.DashboardThemeId, StringComparison.OrdinalIgnoreCase);
+            if (themeChanged && dashboardTheme.SelectedValue is string dashboardId)
+                next = OverlayLayoutGeometry.ChangeTheme(next, OverlayHudKind.Dashboard, dashboardId);
+            if (Math.Abs(dashboardScale.Value - lastDashboardScale) > 1e-9)
+                next = OverlayLayoutGeometry.ScaleAroundCenter(next, OverlayHudKind.Dashboard, dashboardScale.Value);
+            if (Math.Abs(lapScale.Value - lastLapScale) > 1e-9)
+                next = OverlayLayoutGeometry.ScaleAroundCenter(next, OverlayHudKind.Lap, lapScale.Value);
+            if (Math.Abs(formulaLapScale.Value - lastFormulaScale) > 1e-9)
+                next = OverlayLayoutGeometry.ScaleAroundCenter(next, OverlayHudKind.FormulaLap, formulaLapScale.Value);
+            if (Math.Abs(driftScale.Value - lastDriftScale) > 1e-9)
+                next = OverlayLayoutGeometry.ScaleAroundCenter(next, OverlayHudKind.Drift, driftScale.Value);
             await SaveHudLayoutAsync(next);
+            syncingControls = true;
+            try
+            {
+                var applied = overlay.CurrentLayout;
+                dashboardScale.Value = lastDashboardScale = applied.Scale;
+                lapScale.Value = lastLapScale = applied.LapHudScale ?? applied.Scale;
+                formulaLapScale.Value = lastFormulaScale = applied.FormulaLapHudScale ?? applied.Scale;
+                driftScale.Value = lastDriftScale = applied.DriftHudScale ?? applied.Scale;
+            }
+            finally { syncingControls = false; }
             applyStatus.Visibility = Visibility.Collapsed;
             RefreshSidebar();
+            if (themeChanged) _ = Dispatcher.BeginInvoke(new Action(() => RenderSelectedPage(true)), DispatcherPriority.Background);
         }, applyStatus);
-        controls.AddHandler(Slider.ValueChangedEvent, new RoutedPropertyChangedEventHandler<double>((_, _) => automatic.Request()));
+        controls.AddHandler(Slider.ValueChangedEvent, new RoutedPropertyChangedEventHandler<double>((_, _) => { if (!syncingControls) automatic.Request(); }));
+        classicLapVisible.Checked += (_, _) => automatic.Request(); classicLapVisible.Unchecked += (_, _) => automatic.Request();
+        formulaLapVisible.Checked += (_, _) => automatic.Request(); formulaLapVisible.Unchecked += (_, _) => automatic.Request();
+        seasonalEnabled.Checked += (_, _) => automatic.Request(); seasonalEnabled.Unchecked += (_, _) => automatic.Request();
         foreach (var toggle in componentToggles.Values.Concat(estateRaceToggles.Values).Append(reduceMotion).Append(dashboardMotion).Append(shiftIndicators))
         {
             toggle.Checked += (_, _) => automatic.Request();
             toggle.Unchecked += (_, _) => automatic.Request();
         }
         foreach (var theme in estateRaceThemes.Values) theme.SelectionChanged += (_, _) => automatic.Request();
+        dashboardTheme.SelectionChanged += (_, _) => automatic.Request();
         return controls;
+
+        ComboBox AddDrivingTheme(Panel parent, string title, string selectedId, string automationId)
+        {
+            var items = TelemetryHudThemes.Definitions.Select(theme => new HudThemeChoice(theme.Id,
+                theme.Id == TelemetryHudThemeIds.Classic ? AppLocalization.Text("settings.hud.classicSkin", "经典") : theme.Name)).ToList();
+            if (!items.Any(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase)))
+                items.Add(new(selectedId, AppLocalization.Format("settings.hud.unavailableTheme", "{0}（使用经典）", selectedId)));
+            var label = Label(title, 11, FontWeights.SemiBold);
+            label.Margin = new Thickness(0, 0, 0, 5);
+            parent.Children.Add(label);
+            var combo = new ComboBox
+            {
+                ItemsSource = items, DisplayMemberPath = nameof(HudThemeChoice.Name), SelectedValuePath = nameof(HudThemeChoice.Id),
+                SelectedValue = items.First(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase)).Id,
+                MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12)
+            };
+            AutomationProperties.SetAutomationId(combo, automationId);
+            AutomationProperties.SetName(combo, title);
+            parent.Children.Add(combo);
+            return combo;
+        }
 
         Slider AddValueSlider(
             Panel parent,
@@ -535,7 +625,7 @@ internal sealed partial class MainWindow
             double tick,
             Func<double, string> format)
         {
-            var container = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var container = new StackPanel { Margin = new Thickness(0, 0, 14, 14) };
             var heading = new Grid();
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -604,5 +694,28 @@ internal sealed partial class MainWindow
             };
         }
 
+    }
+
+    private void RevealHudSettingsOnLoad(FrameworkElement section, Control focus)
+    {
+        section.Loaded += (_, _) =>
+        {
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!section.IsLoaded) return;
+                section.BringIntoView();
+                focus.Focus();
+            }), DispatcherPriority.Loaded);
+        };
+    }
+
+    private async Task PreviewSeasonalFinishAsync()
+    {
+        await FlushSettingsAsync();
+        var prompt = new SeasonalFinishPrompt(
+            AppLocalization.Text("hud.seasonal.demoName", "春日公路巡回"),
+            AppLocalization.Text("hud.seasonal.championship", "季节锦标赛"),
+            "公路", 3, 3, 5);
+        _ = overlay.ShowSeasonalFinish(prompt, ForzaHorizonWindow.CreatePreviewTarget(this), _ => true, preview: true);
     }
 }

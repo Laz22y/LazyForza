@@ -8,7 +8,7 @@
 
 ## 简体中文
 
-当前正式版：[`1.6.0 · 地图更新`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.0)（[GitCode 镜像](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.0)）。地产赛事推荐搭配 RaceServer `0.6.0`，使用协议 v2。
+当前正式版：[`1.6.1 · Playlist Update`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.1)（[GitCode 镜像](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.1)）。地产赛事推荐搭配 RaceServer `0.6.0`，使用协议 v2。
 
 <p align="center">
   <a href="https://laz22y.github.io/LazyForza/">官网</a> ·
@@ -19,7 +19,7 @@
 
 LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、不注入 DLL、不修改游戏进程。设置、圈速、车辆学习和录制默认保存在本机。
 
-1.6.0「地图更新」新增日本地图、道路与越野足迹，以及按日、周、月、年生成的驾驶总结；可筛选官方和个人赛道，并与圈速分析互相跳转。
+1.6.1「Playlist Update」加入季节赛资讯、完成记录与锦标赛赛后确认。FORMULA 仪表盘皮肤和独立圈速 HUD 可在设置中启用。
 
 ## 功能
 
@@ -28,6 +28,7 @@ LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、
 | 实时 HUD | 速度、挡位、转速、踏板、方向、轮胎、动力和换挡提示；部件可独立移动、缩放和调节透明度 |
 | 圈速分析 | 已保存圈速与分段、速度与驾驶输入、走线和距离游标联动 |
 | 地图 | 按需下载完整日本地图或道路图；记录道路与越野足迹，生成日／周／月／年总结；筛选赛道并跳转圈速分析 |
+| 季节赛 | 查看活动、路线、要求和奖励，管理本地完成记录与积分，支持锦标赛赛后确认 |
 | 未匹配路线记录 | 默认关闭，在圈速分析页顶部开启；无需收录即可分析；重复完整路线自动归并，可删除或归入已有赛道，完整圈可加入个人赛道库 |
 | 车辆学习 | 按车型、性能等级和可观测调校特征学习换挡目标，离线识别车辆名称 |
 | 录制与回放 | 可选自动录制、容量保护、`.lfztelemetry` 导入导出和联动回放 |
@@ -35,6 +36,14 @@ LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、
 | 数据与更新 | 本地数据库、备份、诊断；GitCode/GitHub 更新回退及双层完整性校验 |
 
 实验性漂移 HUD 默认关闭，根据本车 UDP 遥测显示侧滑角、控车趋势和失控风险提示。
+
+### 季节赛
+
+从侧栏打开「季节赛」，默认显示当前系列和季节。顶部可切换历史系列、季节及特技使用的公英制单位。活动卡片列出比赛要求、路线、奖励和积分。联网时应用可从 GitCode 或 GitHub 载入最新目录，离线使用已下载目录或内置的 S01–S07。活动随界面语言显示简中或英文。数据超过覆盖日期后仍可查阅最后一季。
+
+进度栏显示已完成活动数和已获积分，各自与本季总数对照。未解锁的每日挑战也计入活动和积分总数。在活动卡片上标记完成，也可一次选择多项。「选择撤销已完成项」会把完成标记换成撤销按钮，再按「确认撤销」保存。季节与系列奖励按本地记录中的积分显示是否达标。每月劲敌完成一次后，四季同步标记完成，每季计 1 分，系列合计 4 分。撤销时同步扣回。
+
+在「设置 → HUD」打开「季节赛 · 赛后确认」，可独立调整弹窗大小、不透明度和显示时间，位置在 HUD 布局编辑器中设置。自动识别限于生效中的锦标赛，支持环道和点到点路线。单人可换车并按任意顺序完成三条路线。多人使用同一辆车连续完赛两场或三场，回到自由驾驶后询问。按 F8 记录完成，按 F9 关闭询问。
 
 ### 地图、足迹与总结
 
@@ -44,7 +53,7 @@ LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、
 
 ### 驾驶分析与语音工程师
 
-赛道识别支持后排发车位置；歌利亚与传奇岛径道赛等共用路段会等待分流证据再确认。比赛计时刚重置，且车辆低速出现在远离上一场的另一个已知起跑区时，即使上一场没有圈速记录，也可建立新的比赛会话。普通菜单暂停和倒带仍保留当前会话。
+赛道识别支持后排发车。开局暂停或停车等人后可以继续识别。两条路线共用起步路段时，程序会等到走线足以区分赛道，再补回从起跑线开始的分段和圈速。连续开赛时，程序结合上一场的完赛信息、重置的计时和起跑位置重新识别赛道。低速转移到远处的已知发车位时，即使上一场没有成绩，也能开始新会话。普通暂停和倒带保留当前会话。
 
 圈速对比、赛后复盘和回放工作台支持手动弯道分析：在走线预览上依次点击起点和终点，高亮所选区间，也可输入距离微调。有兼容的固定参考时优先使用，否则默认「仅分析本圈」，显示区间耗时、制动起点、最低速度及恢复油门位置；可从全部保留历史中选择兼容的有效参考圈，按赛道距离比较差异。走线支持滚轮缩放、拖动平移和双击复位；最多显示三条差异说明，点击即可定位曲线。区间标记保存在本机，每个赛道版本最多 32 个；无法确认路线版本的记录按单圈保存标记，跨终点弯请拆成两段。
 
@@ -80,6 +89,10 @@ LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、
 
 「设置 → HUD → HUD 布局方案」可新建、重命名、切换和删除方案。新建会复制当前配置，布局编辑器、显示设置和侧栏调整自动保存到当前方案；重启后继续使用上次选择。方案包含位置、缩放、部件、透明度、动态与显示时序，配置备份同时保存全部方案。「设置 → 常规 → 快速设置」可添加 HUD 布局方案入口，在侧栏直接切换。
 
+在「设置 → HUD → 显示内容」中，仪表盘可选择经典或 FORMULA 皮肤；经典圈速 HUD 与 FORMULA 圈速 HUD 独立开关，可同时显示。每种圈速 HUD 的位置、大小与吸附状态独立保存，仪表盘两套皮肤分别记忆部件布局，所有选择随布局方案保存。「布局与大小」调整各 HUD 的尺寸，布局编辑器调整位置；透明度、动态、部件和显示时序收在各自的折叠分组中。
+
+FORMULA 使用紧凑数字仪表、挡位上下沿换挡提示和三个滚动分段槽；分段槽显示上一段、当前段和下一段，保留实际分段数量与判定，当前段的指示标随段内路线进度移动。圈速面板采用圆角矩形，主读数在没有有效 Delta 时显示完整计时；实时差值可用时动画接入，关闭实时 Delta 时有效过段差值临时覆盖计时后退场。过段提示按相邻分段用时调整显示时长，两次覆盖之间留出圈时显示时间，密集触发不排队补播。首圈没有上一圈记录时显示「—」，兼容的历史参考仍可用于比较。总圈数仅在地产正赛有已知配置时显示。
+
 「当前比赛」顶部可开启「连续实时 Delta」，与原有分段 Delta 同时显示；「Delta 对比」可选择同赛道、同性能等级、同性能分或同车辆的最佳有效圈，默认同性能等级。圈中更改对比范围于下圈生效；没有可用参考采样时实时值显示「—」。这两项及其他快速设置都可通过原控件旁的图钉固定或移出侧栏，与常规设置的勾选列表同步。
 
 HUD 设置中的“地产赛事底板不透明度”只调整面板底色，文字、旗语与状态标识保持清晰；“整体不透明度”仍同时影响所有 HUD，并与各赛事部件的不透明度叠加。设置保存后在重启时保留。开启“减少动态”可立即显示赛事状态，关闭淡入、位移和闪动效果。
@@ -100,6 +113,8 @@ LazyForza.App.exe --data-dir "D:\LazyForza_Data"
 
 「关于」入口位于侧栏「设置」上方，展示品牌图、当前版本与更新名，以及官网、使用文档、客户端 GitHub／GitCode 和服务端 GitHub 链接。更新公告可浏览全部历史版本，在公告栏内每页显示 5 条，点击卡片展开正文，并按界面语言选择更新说明。正式版只显示正式更新，预览版包含预览更新；打开页面时按当前更新来源获取公告，失败时尝试备用来源，已加载内容缓存在本机供离线翻页，可手动刷新。
 
+全新安装后可从「关于 → 更新公告 → 新功能」查看当前版本的亮点。从 1.6.1 之前的版本升级到 1.6.1 或更高版本时会展示一次完整亮点历史，之后的升级按版本从新到旧展示尚未看过的亮点。自动提醒可在「设置 → 维护 → 应用更新」关闭。
+
 ## RaceServer
 
 [LazyForza.RaceServer](https://github.com/Laz22y/LazyForza.RaceServer) 是独立的地产赛事服务端，提供：
@@ -119,7 +134,7 @@ RaceServer 0.6.0 将项目、规则与赛程、赛果记录分开管理。一项
 
 ### 地产赛事直连（实验）
 
-[地产赛事直连房间（实验）](docs/ESTATE_PEER_ROOMS.md)由房主在本机运行赛事服务，其他成员使用邀请代码和密码加入。**直连需要双方的网络环境支持，参与者之间须有可达的 TCP 或 UDP／QUIC 通路。** 客户端 1.6.0 继续配套房主组件 0.6.0-r6，加入者无需安装组件。连接失败后可交换回执尝试 UDP 与反向 TCP；UDP／QUIC 需要支持 QUIC 的 Windows 11，反向 TCP 需要加入者有可入站地址。房主组件通过 [GitHub](https://github.com/Laz22y/LazyForza.Components/releases)／[GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases) 按需下载并独立更新，支持签名校验、离线导入、项目备份与恢复上一版。
+[地产赛事直连房间（实验）](docs/ESTATE_PEER_ROOMS.md)由房主在本机运行赛事服务，其他成员使用邀请代码和密码加入。**直连需要双方的网络环境支持，参与者之间须有可达的 TCP 或 UDP／QUIC 通路。** 客户端 1.6.1 配套房主组件 0.6.0-r6，加入者无需安装组件。连接失败后可交换回执尝试 UDP 与反向 TCP；UDP／QUIC 需要支持 QUIC 的 Windows 11，反向 TCP 需要加入者有可入站地址。房主组件通过 [GitHub](https://github.com/Laz22y/LazyForza.Components/releases)／[GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases) 按需下载并独立更新，支持签名校验、离线导入、项目备份与恢复上一版。
 
 ## 本地构建
 
@@ -163,11 +178,11 @@ FH6 UDP 不提供官方赛事 ID、对手遥测或调校 ID。推导数据会与
 
 ## English
 
-Current stable release: [`1.6.0 · Map Update`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.0) ([GitCode mirror](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.0)). RaceServer `0.6.0` is recommended for estate racing, using protocol v2.
+Current stable release: [`1.6.1 · Playlist Update`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.1) ([GitCode mirror](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.1)). RaceServer `0.6.0` is recommended for estate racing, using protocol v2.
 
 LazyForza is a local telemetry, driving-analysis and estate-racing tool for Forza Horizon 6. It uses only official FH6 UDP Data Out: no game-memory access, DLL injection or game-process modification. Settings, laps, vehicle learning and recordings stay on your PC by default.
 
-Version 1.6.0, Map Update, adds a Japan map, road and off-road footprints, and daily, weekly, monthly and yearly driving summaries. Filter official and personal tracks, and move between the map and lap analysis.
+Version 1.6.1, Playlist Update, adds Festival Playlist browsing, completion records and championship finish prompts. Enable the FORMULA dashboard skin and separate lap HUD in Settings.
 
 ### Features
 
@@ -176,12 +191,21 @@ Version 1.6.0, Map Update, adds a Japan map, road and off-road footprints, and d
 | Live HUD | Speed, gear, RPM, pedals, steering, tires, power and shift guidance with independent layout, scale and opacity |
 | Lap analysis | Saved laps and sectors, corner comparisons, speed and driving inputs, racing lines and a linked distance cursor |
 | Map | Download the Japan map or road map on demand; record road and off-road footprints, generate summaries by day, week, month or year, filter tracks and open lap analysis |
+| Festival Playlist | Browse activities, routes, restrictions and rewards, manage local completion and points, and get championship finish prompts |
 | Vehicle learning | Shift targets by vehicle, performance class and observable tune traits, with offline vehicle-name mapping |
 | Recording and replay | Optional automatic recording, storage limits, `.lfztelemetry` exchange and linked replay |
 | Estate racing | Pausable circuit capture, component-level revision, pit-route checks, shortcut evidence, race HUD and network warnings |
 | Data and updates | Local database, backup and diagnostics, plus verified GitCode/GitHub update fallback |
 
 The experimental drift HUD is disabled by default and uses local UDP telemetry to show slip angle, control trends and spin-risk guidance.
+
+### Festival Playlist
+
+Open Festival Playlist from the sidebar to see the active season. Switch series or seasons and choose metric or imperial units for PR stunt targets. The catalog is available in Simplified Chinese and English. The app can load newer data from GitCode or GitHub and uses the saved catalog or the bundled S01–S07 data offline.
+
+Mark activities complete individually or in a batch. Choose completed items to undo and confirm each removal. The progress bar shows completed activities and earned points against each season's totals, including locked daily challenges. Each completed Monthly Rivals event counts toward all four seasons.
+
+Enable the finish prompt in Settings → HUD. It appears after a supported active championship ends. The app recognizes three solo races or two or three consecutive co-op races before returning to free driving. Press F8 to record completion or F9 to dismiss. Set the size, opacity and duration in HUD settings, and move the prompt with the layout editor.
 
 ### Maps, footprints and summaries
 
@@ -195,7 +219,7 @@ Track identification accommodates rear grid positions and waits for route diverg
 
 Lap comparison, post-race review and the replay workbench support manually marked corner intervals. Click the start and end points on the racing-line preview, fine-tune the distances if needed, and choose another recorded valid reference lap. Zoom with the wheel, drag to pan and double-click to reset. Compare interval time, brake onset, minimum speed and throttle recovery position on the same distance axis. Up to three localized observations link to the curves. Up to 32 intervals are saved locally per track revision; split intervals that cross the finish line.
 
-Lap analysis groups saved laps into sessions by default. Estate practice, qualifying, races and solo timing are kept separate; ordinary maps use locally detected game sessions. Select a session to review recorded time, typical pace, variation and lap-by-lap progress, then inspect an individual lap. In Lap comparison, expand “Choose laps to compare” to compare up to four. Each track retains up to 50 complete sessions, prioritizing sessions containing the best lap in each performance class. Older records use their existing session IDs; missing laps are not reconstructed, and recorded time excludes missing laps and server penalties. Charts, racing lines and corners share a consistent tab layout, with import, export and record management near the top. Live sectors are shown in Current race. Replay groups playback controls, the timeline and readouts together. Collapsing the corner editor preserves its draft, and switching views keeps the distance cursor linked.
+Lap analysis groups saved laps into sessions by default. Estate practice, qualifying, races and solo timing are kept separate; ordinary maps use locally detected game sessions. Select a session to review recorded time, typical pace, variation and lap-by-lap progress, then inspect an individual lap. In Lap comparison, expand “Choose laps to compare” to compare up to four. Set a per-track retention target from 1 to 10,000 laps in Settings → Telemetry and recording → Lap record storage. The default is 500. Favorites, pinned references, representative best laps and their full sessions are protected. Older records use their existing session IDs; missing laps are not reconstructed, and recorded time excludes missing laps and server penalties. Charts, racing lines and corners share a consistent tab layout, with import, export and record management near the top. Live sectors are shown in Current race. Replay groups playback controls, the timeline and readouts together. Collapsing the corner editor preserves its draft, and switching views keeps the distance cursor linked.
 
 Recording unmatched game-event routes is off by default. Enable Record unmatched tracks at the top of Lap analysis; its pin adds a sidebar shortcut. Turning it off stops capture and discards the unfinished fragment while keeping saved laps. Select an unnamed route to analyze its laps, charts and racing line without adding a preset. Complete routes are matched across sessions and grouped together. After a race, delete route records or assign them to an existing track with a geometry preview; a severe mismatch requires explicit force and cannot contribute a best lap. A complete lap can also be added to the personal track library. Incomplete records remain viewable but are excluded from best laps and enrollment. Fragments under 10 seconds, 100 meters of continuous travel or 40 samples are discarded. Recording checkpoints are saved every five seconds for recovery, and lap exports and backups include the analysis route.
 
@@ -225,7 +249,13 @@ The sidebar footer shows telemetry status and the active UDP port, or the simula
 
 About sits immediately above Settings. It shows the brand graphic, installed version and release name, with icon cards for the website, documentation, client GitHub/GitCode repositories and server GitHub repository. Release announcements show the release history five versions per page, with expandable notes in the interface language. Pagination affects only the announcements panel. Stable builds show stable releases; preview builds also include previews. Announcements use the selected update source with automatic fallback and a local offline cache; refresh is also available on the page.
 
+On a fresh install, What's New under About → Release announcements offers highlights for the installed version. Upgrading from before 1.6.1 to 1.6.1 or later shows the full highlight history once. Subsequent upgrades show unseen highlights from newest to oldest. Turn off automatic reminders under Settings → Maintenance → App updates.
+
 Settings → HUD → HUD layouts lets you create, rename, switch and delete layouts. New layouts copy the current configuration. Changes in the layout editor, display settings and sidebar save to the active layout, which remains selected after a restart. Layouts include placement, scale, widgets, opacity, motion and display timing, and are included in settings backups. Add HUD layouts under Settings → General → Quick settings to switch from the sidebar.
+
+Under Settings → HUD → Display, choose Classic or FORMULA for the dashboard. Classic and FORMULA lap HUDs have separate switches and can appear together. Each lap HUD saves its own position, size and attachment; dashboard skins remember separate widget layouts. All choices are saved with the layout profile. Use Layout & size to resize HUDs and the layout editor to move them. Opacity, motion, widgets and timing are grouped in collapsible sections.
+
+FORMULA combines compact digital instruments, gear-edge shift cues and three scrolling sector slots showing the previous, current and next actual sectors. The original sector count and comparisons are preserved, with the pointer following route progress within the current sector. The lap panel uses a rounded rectangle. Without a valid delta, the lap timer uses the full reading area; available live deltas animate in, while valid split deltas temporarily replace the timer when continuous delta is off. Split display time adapts to neighboring sector durations, with a clear timer interval between overlays; dense events are not queued for later playback. A missing previous lap shows “—”; compatible historical references can still provide comparisons on the first lap. A total lap count is shown only when available from an estate race session.
 
 The top of Current session offers Live delta alongside the existing sector delta. Delta reference selects the best valid lap for the track, performance class, exact PI or car; class best is the default. Changes during a lap apply to the next lap. Live delta shows “—” when reference samples are unavailable. Pin buttons beside these and all other quick settings add or remove sidebar actions and stay synchronized with the General settings checklist.
 
@@ -253,7 +283,7 @@ RaceServer 0.6.0 separates event projects, rules and schedules, and results for 
 
 ### Direct estate races (experimental)
 
-[Experimental direct rooms](docs/ESTATE_PEER_ROOMS.md) run the race service on the host computer; other participants join with an invitation code and password. **Both networks must support a reachable TCP or UDP/QUIC path.** Client 1.6.0 continues to use host component 0.6.0-r6, downloaded only by hosts. A connection receipt can try UDP and reverse TCP after an ordinary connection fails. UDP/QUIC requires QUIC-capable Windows 11 on both ends; reverse TCP requires an incoming path to the joining player. The component updates independently through [GitHub](https://github.com/Laz22y/LazyForza.Components/releases) or [GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases), with signed manifests, offline import, project backups and rollback.
+[Experimental direct rooms](docs/ESTATE_PEER_ROOMS.md) run the race service on the host computer; other participants join with an invitation code and password. **Both networks must support a reachable TCP or UDP/QUIC path.** Client 1.6.1 uses host component 0.6.0-r6, downloaded only by hosts. A connection receipt can try UDP and reverse TCP after an ordinary connection fails. UDP/QUIC requires QUIC-capable Windows 11 on both ends; reverse TCP requires an incoming path to the joining player. The component updates independently through [GitHub](https://github.com/Laz22y/LazyForza.Components/releases) or [GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases), with signed manifests, offline import, project backups and rollback.
 
 ### Development
 

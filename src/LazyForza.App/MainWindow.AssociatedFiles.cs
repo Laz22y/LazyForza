@@ -25,17 +25,17 @@ internal sealed partial class MainWindow
         {
             case ".lfztelemetry":
                 pendingReplayRecordingPath = fullPath;
-                ShowAssociatedFilePage(5);
+                NavigateToPage(5);
                 break;
             case ".lfzlap":
-                ShowAssociatedFilePage(4);
+                NavigateToPage(4);
                 await ImportLapAnalysisAsync(
                     moduleManager.Modules.OfType<LapAnalysisModule>().Single(),
                     button: null,
                     sourcePath: fullPath);
                 break;
             case ".lfzestate":
-                ShowAssociatedFilePage(6);
+                NavigateToPage(6);
                 ImportEstateTrackPackage(fullPath);
                 break;
             default:
@@ -49,7 +49,7 @@ internal sealed partial class MainWindow
         }
     }
 
-    private void ShowAssociatedFilePage(int pageIndex) =>
+    private void NavigateToPage(int pageIndex) =>
         AssociatedFilePageNavigator.Show(
             navigation.SelectedIndex,
             pageIndex,

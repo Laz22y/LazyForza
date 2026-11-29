@@ -8,6 +8,53 @@ namespace LazyForza.IntegrationTests;
 public sealed partial class LapAnalysisBehaviorTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BlueprintRaceAfterViewingEstateHistorySavesEveryLap(bool recordUnmatchedTracks)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lazyforza-estate-to-blueprint-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var store = new LazyForzaStore(path);
+            var blueprint = SaveCircleTrack(store, "Personal blueprint");
+            var estate = TrackAlgorithms.BuildTemplate("Estate circuit",
+                blueprint.Points.Select(point => point with { X = point.X + 5000 }).ToArray()) with
+            {
+                Source = blueprint.Source,
+                TimingKind = TrackTimingKind.EstateGeometry
+            };
+            var gate = new EstateTimingGate(new(5140, 0, 0), new(5160, 0, 0), 0, 1, 0, 0, 0);
+            var definition = new EstateTrackDefinition(estate.Id, estate.Name, null, null, "1", gate,
+                [], null, 24, 24, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+            store.SaveTrack(estate, TrackAlgorithms.CreateSectors(estate), definition);
+
+            var module = new LapAnalysisModule(store, TelemetrySourceKind.Simulator);
+            module.SetRecordUnmatchedTracks(recordUnmatchedTracks);
+            module.SelectTrack(estate.Id);
+            var feed = new CircleFrameFeed(module);
+            feed.SendFreeRoam();
+            Assert.AreEqual(estate.Id, module.CurrentTrack?.Id);
+
+            feed.Send(0, 20, raceTimeOverride: 2.1f);
+            feed.Send(0, 0, raceTimeOverride: 2.2f);
+            feed.Drive(0, 1, 130);
+            Assert.AreEqual(blueprint.Id, module.CurrentTrack?.Id);
+            Assert.IsTrue(Hud(module).Sectors.Any(sector => sector.CurrentSeconds is > 0 && sector.State != SectorColorState.Gray));
+            feed.Drive(0, 131, 239);
+            feed.Send(1, 0);
+            feed.Drive(1, 1, 239);
+            feed.Send(2, 0);
+
+            var laps = store.LoadLapHistory(blueprint.Id);
+            Assert.HasCount(2, laps);
+            Assert.IsTrue(laps.All(lap => lap.IsValid));
+            Assert.AreEqual(0, store.CountLaps(estate.Id));
+            Assert.IsFalse(store.ListTracks().Any(track => track.IsRecordOnly));
+        }
+        finally { DeleteDatabase(path); }
+    }
+
+    [TestMethod]
     [DataRow(112d, 20)]
     [DataRow(180d, 100)]
     public void LegendIslandRearGridKeepsBothSharedRoutesUntilTheyDiverge(double rearOffset, int intervalMilliseconds)

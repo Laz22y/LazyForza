@@ -21,6 +21,7 @@ public sealed class HudLayoutProfileWindowTests
 {
     [TestMethod]
     [DataRow("zh-Hans", 1000)]
+    [DataRow("en", 920)]
     [DataRow("en", 1440)]
     public void LayoutsSavePendingEditsSwitchThroughSidebarAndPreserveModules(string language, int width) => WpfTestHost.Run(() =>
     {
@@ -63,6 +64,50 @@ public sealed class HudLayoutProfileWindowTests
             ComboBox Selector() => Children<ComboBox>(Panel()).Single();
             OverlayLayoutProfileCollection Saved() => JsonSerializer.Deserialize<OverlayLayoutProfileCollection>(store.GetAppSetting(OverlayLayoutProfileStore.SettingKey)!)!;
             var first = (Guid)Selector().SelectedValue;
+            var theme = Children<ComboBox>(window).Single(combo => AutomationProperties.GetAutomationId(combo) == "hud-dashboard-theme");
+            theme.SelectedValue = TelemetryHudThemeIds.Formula;
+            CheckBox LapSwitch(string id) => Children<CheckBox>(window).Single(toggle => AutomationProperties.GetAutomationId(toggle) == id);
+            LapSwitch("hud-formula-lap-visible").IsChecked = true;
+            PumpTask(window.FlushSettingsAsync());
+            Assert.AreEqual(TelemetryHudThemeIds.Formula, overlay.CurrentLayout.DashboardThemeId);
+            Assert.IsTrue(overlay.CurrentLayout.ShowClassicLapHud);
+            Assert.IsTrue(overlay.CurrentLayout.ShowFormulaLapHud);
+            Assert.IsTrue(Saved().Profiles.Single(profile => profile.Id == first).Layout.ShowFormulaLapHud);
+            Pump(() => !ReferenceEquals(theme, Children<ComboBox>(window).Single(combo => AutomationProperties.GetAutomationId(combo) == "hud-dashboard-theme")));
+            LapSwitch("hud-classic-lap-visible").IsChecked = false;
+            PumpTask(window.FlushSettingsAsync());
+            Assert.IsFalse(overlay.CurrentLayout.ShowClassicLapHud);
+            Assert.IsTrue(overlay.CurrentLayout.ShowFormulaLapHud);
+            var formulaPosition = OverlayLayoutGeometry.Bounds(overlay.CurrentLayout, OverlayHudKind.FormulaLap);
+            LapSwitch("hud-formula-lap-visible").IsChecked = false;
+            PumpTask(window.FlushSettingsAsync());
+            Assert.IsFalse(overlay.CurrentLayout.ShowClassicLapHud);
+            Assert.IsFalse(overlay.CurrentLayout.ShowFormulaLapHud);
+            LapSwitch("hud-formula-lap-visible").IsChecked = true;
+            LapSwitch("hud-classic-lap-visible").IsChecked = true;
+            PumpTask(window.FlushSettingsAsync());
+            Assert.AreEqual(formulaPosition, OverlayLayoutGeometry.Bounds(overlay.CurrentLayout, OverlayHudKind.FormulaLap));
+
+            ToggleButton Widget(DashboardWidgetKind kind) => Children<ToggleButton>(window).Single(toggle =>
+                AutomationProperties.GetAutomationId(toggle) == "hud-widget-" + kind);
+            void SwitchDashboard(string id)
+            {
+                var previous = Children<ComboBox>(window).Single(combo => AutomationProperties.GetAutomationId(combo) == "hud-dashboard-theme");
+                previous.SelectedValue = id;
+                PumpTask(window.FlushSettingsAsync());
+                Pump(() => !ReferenceEquals(previous, Children<ComboBox>(window).Single(combo => AutomationProperties.GetAutomationId(combo) == "hud-dashboard-theme")));
+            }
+            Widget(DashboardWidgetKind.ClassBadge).IsChecked = false;
+            PumpTask(window.FlushSettingsAsync());
+            SwitchDashboard(TelemetryHudThemeIds.Classic);
+            Assert.IsTrue(Widget(DashboardWidgetKind.ClassBadge).IsChecked);
+            Widget(DashboardWidgetKind.Tires).IsChecked = false;
+            PumpTask(window.FlushSettingsAsync());
+            SwitchDashboard(TelemetryHudThemeIds.Formula);
+            Assert.IsTrue(Widget(DashboardWidgetKind.Tires).IsChecked);
+            Assert.IsFalse(Widget(DashboardWidgetKind.ClassBadge).IsChecked);
+            Capture((FrameworkElement)window.Content, "settings");
+            initial = overlay.CurrentLayout;
             Click(Children<Button>(Panel()).Single(button => Equals(button.Content, language == "en" ? "New layout" : "新建方案")));
             var name = Children<TextBox>(Panel()).Single(); name.Text = "Streaming";
             var create = Children<Button>(Panel()).Single(button => Equals(button.Content, language == "en" ? "Create" : "创建"));

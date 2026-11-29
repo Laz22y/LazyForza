@@ -1,9 +1,9 @@
 const RELEASE_FALLBACK = {
-  tag: "v1.6.0",
-  version: "1.6.0",
-  publishedAt: "2026-11-10T16:08:35Z",
-  installerName: "LazyForza-1.6.0-win-x64-setup.exe",
-  portableName: "LazyForza-1.6.0-win-x64.zip",
+  tag: "v1.6.1",
+  version: "1.6.1",
+  publishedAt: "2026-11-29T07:11:10Z",
+  installerName: "LazyForza-1.6.1-win-x64-setup.exe",
+  portableName: "LazyForza-1.6.1-win-x64.zip",
 };
 
 const RELEASE_SOURCES = {

@@ -30,7 +30,9 @@ internal sealed class LapLifecycleStateMachine
     public double[] SectorStartTimes { get; set; } = [];
     public double?[] CompletedSectorTimes { get; set; } = [];
     public int ValidProjectionSamples { get; set; }
-    public int InvalidProjectionSamples { get; set; }
+    public List<float> InvalidProjectionTimes { get; } = [];
+    public bool AwaitingCircuitClockReset { get; set; }
+    public LapRecord? AwaitingOfficialResult { get; set; }
     public DateTimeOffset LapStartedAt { get; set; }
     public bool CurrentLapInvalidated { get; set; }
     public int ObservedSectorIndex { get; set; }
@@ -67,7 +69,8 @@ internal sealed class LapLifecycleStateMachine
         if (SectorStartTimes.Length > 0) SectorStartTimes[0] = currentLapSeconds;
         ObservedSectorIndex = 0;
         ValidProjectionSamples = 0;
-        InvalidProjectionSamples = 0;
+        InvalidProjectionTimes.Clear();
+        AwaitingCircuitClockReset = false;
         CurrentLapInvalidated = false;
         LastLapValueAtLapStart = lastLapSeconds;
         LastRewindLapTime = null;
@@ -84,6 +87,7 @@ internal sealed class LapLifecycleStateMachine
 
     public void ResetSession()
     {
+        AwaitingOfficialResult = null;
         CompetitionSignalSuspended = false;
         NonCompetitionDrivingSince = null;
         LapArmed = false;
@@ -104,7 +108,8 @@ internal sealed class LapLifecycleStateMachine
         SectorStartTimes = [];
         CompletedSectorTimes = [];
         ValidProjectionSamples = 0;
-        InvalidProjectionSamples = 0;
+        InvalidProjectionTimes.Clear();
+        AwaitingCircuitClockReset = false;
         CurrentLapInvalidated = false;
         ObservedSectorIndex = 0;
     }

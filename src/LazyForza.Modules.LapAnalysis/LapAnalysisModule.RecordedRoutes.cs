@@ -77,7 +77,11 @@ public sealed partial class LapAnalysisModule
             if (result is { Lap.IsValid: true })
             {
                 ActivateRecordedRoute(result);
-                if (result.Track.LayoutKind == TrackLayoutKind.Circuit && crossed)
+                var circuit = result.Track.LayoutKind == TrackLayoutKind.Circuit;
+                lifecycle.AwaitingCircuitClockReset = circuit && frame.Raw.CurrentLap >= 5 &&
+                    frame.Raw.CurrentLap >= previousCurrentLap - .2f;
+                lifecycle.AwaitingOfficialResult = circuit && !lastLapUpdated ? result.Lap : null;
+                if (circuit && crossed && !lifecycle.AwaitingCircuitClockReset)
                 {
                     BeginLap(frame.Raw.CurrentLap, frame.Raw.LastLap, frame.ArrivalTime);
                     lapArmed = true;

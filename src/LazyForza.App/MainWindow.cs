@@ -15,6 +15,7 @@ using Microsoft.Win32;
 using VectorPath = System.Windows.Shapes.Path;
 using VectorShape = System.Windows.Shapes.Shape;
 using LazyForza.Analysis;
+using LazyForza.Seasonal;
 using LazyForza.Domain;
 using LazyForza.Modules.Abstractions;
 using LazyForza.Modules.Dashboard;
@@ -30,6 +31,10 @@ internal sealed partial class MainWindow : Window
 {
     private const string ShowDiagnosticsNavigationSetting = "ui.showDiagnosticsNavigation";
     private const int MapPageId = 11;
+    private const int SeasonalPageId = 12;
+    private readonly ISeasonalCatalogSource seasonalSource;
+    private readonly SeasonalCompletionLedger seasonalCompletion;
+    private Task<SeasonalCatalog>? seasonalCatalog;
     private const string MapIconData = "M 3 5 L 9 3 L 15 5 L 21 3 L 21 19 L 15 21 L 9 19 L 3 21 Z M 9 3 L 9 19 M 15 5 L 15 21";
     private readonly FootprintRecorder? footprints;
     private MapWorkspace? mapWorkspace;
@@ -106,18 +111,25 @@ internal sealed partial class MainWindow : Window
         DriftDashboardActivationController moduleActivation,
         StartupProfileStore startupProfileStore,
         VehicleNameUpdateManager? vehicleNameUpdates = null,
-        FootprintRecorder? footprints = null)
+        FootprintRecorder? footprints = null,
+        ISeasonalCatalogSource? seasonalSource = null)
     {
         this.moduleManager = moduleManager;
         this.telemetry = telemetry;
         this.overlay = overlay;
         this.store = store;
+        seasonalCompletion = new(number => store.GetAppSetting(SeasonalCompletionLedger.SettingKey(number)),
+            (number, value) => store.SetAppSetting(SeasonalCompletionLedger.SettingKey(number), value));
         this.footprints = footprints;
         hudProfiles = new OverlayLayoutProfileStore(store, overlay.CurrentLayout,
             AppLocalization.Format("hud.profiles.numberedName", "布局 {0}", 1));
         this.directories = directories;
+        this.seasonalSource = seasonalSource ?? (sourceKind == TelemetrySourceKind.Live
+            ? new HostedSeasonalCatalogSource(directories.Root)
+            : new LocalSeasonalCatalogSource(directories.Root));
         this.recorder = recorder;
         this.sourceKind = sourceKind;
+        WireSeasonalFinish();
         this.updateManager = updateManager;
         this.diagnosticCapture = diagnosticCapture;
         this.moduleActivation = moduleActivation;
@@ -154,6 +166,7 @@ internal sealed partial class MainWindow : Window
             if (!IsVisible || WindowState == WindowState.Minimized) return;
             RefreshSidebar();
             refreshVisiblePage?.Invoke();
+            TryShowPendingWhatsNew();
         }, Dispatcher);
         refreshTimer.Start();
         Closing += (_, _) => { foreach (var application in settingApplications.ToArray()) _ = application.FlushAsync(); };
@@ -488,15 +501,15 @@ internal sealed partial class MainWindow : Window
                 CollectHanText(this, $"settings {category}", englishHanAudit);
                 if (category == SettingsCategory.Hud)
                 {
-                    var expanded = (hudAppearanceExpanded, hudComponentsExpanded, hudOpacityExpanded, hudTimingExpanded);
-                    hudAppearanceExpanded = hudComponentsExpanded = hudTimingExpanded = false;
+                    var expanded = (hudAppearanceExpanded, hudLayoutExpanded, hudDynamicsExpanded, hudComponentsExpanded, hudOpacityExpanded, hudTimingExpanded);
+                    hudAppearanceExpanded = hudLayoutExpanded = hudDynamicsExpanded = hudComponentsExpanded = hudTimingExpanded = false;
                     hudOpacityExpanded = true;
                     RenderSelectedPage();
                     UpdateLayout();
                     await Task.Delay(100);
                     CaptureVisual(this, Path.Combine(directory, $"settings-hud-themes-{width:0}x{height:0}.png"));
                     CollectHanText(this, "HUD themes", englishHanAudit);
-                    (hudAppearanceExpanded, hudComponentsExpanded, hudOpacityExpanded, hudTimingExpanded) = expanded;
+                    (hudAppearanceExpanded, hudLayoutExpanded, hudDynamicsExpanded, hudComponentsExpanded, hudOpacityExpanded, hudTimingExpanded) = expanded;
                 }
             }
         }
@@ -670,7 +683,8 @@ internal sealed partial class MainWindow : Window
         main.Children.Add(sourceChip);
         content.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, args) =>
         {
-            if (ReferenceEquals(args.OriginalSource, content.Content))
+            if (ReferenceEquals(args.OriginalSource, content.Content) &&
+                navigation.SelectedIndex is not (MapPageId or SeasonalPageId))
                 sourceChip.Visibility = args.VerticalOffset < 24 ? Visibility.Visible : Visibility.Collapsed;
         }));
         Grid.SetColumn(main, 1);
@@ -695,6 +709,9 @@ internal sealed partial class MainWindow : Window
             navigation.AddPage(PrimaryPages.Length, NavigationEntry(
                 DiagnosticsPageEntry.IconData,
                 AppLocalization.Text(DiagnosticsPageEntry.Key, DiagnosticsPageEntry.Title)));
+        navigation.AddPage(SeasonalPageId,
+            NavigationEntry("M7 3 L17 3 L17 10 C17 17 7 17 7 10 Z M7 5 L3 5 L3 9 Q3 13 8 13 M17 5 L21 5 L21 9 Q21 13 16 13 M12 15 L12 21 M7 21 L17 21",
+                AppLocalization.Text("nav.seasonal", "季节赛")));
     }
 
     private int pageRenderRevision;
@@ -705,6 +722,13 @@ internal sealed partial class MainWindow : Window
         var revision = ++pageRenderRevision;
         await FlushSettingsAsync();
         if (revision != pageRenderRevision || lifetimeCancellation.IsCancellationRequested) return;
+        SeasonalCatalog? playlist = null;
+        if (navigation.SelectedIndex == SeasonalPageId)
+        {
+            try { playlist = await (seasonalCatalog ??= seasonalSource.LoadAsync(lifetimeCancellation.Token)); }
+            catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested) { return; }
+            if (revision != pageRenderRevision || lifetimeCancellation.IsCancellationRequested) return;
+        }
         foreach (var application in settingApplications) application.Dispose();
         settingApplications.Clear();
         var previousOffset = preserveScroll && content.Content is ScrollViewer currentScroll ? currentScroll.VerticalOffset : 0;
@@ -729,17 +753,28 @@ internal sealed partial class MainWindow : Window
             6 => TracksPage(),
             7 => ShiftPage(),
             8 => SettingsPage(),
-            9 => new AboutPage(OpenExternal, updateManager.ReadAnnouncementCache(), updateManager.LoadAnnouncementsAsync),
+            9 => new AboutPage(OpenExternal, updateManager.ReadAnnouncementCache(), updateManager.LoadAnnouncementsAsync,
+                WhatsNewPages().Count > 0 ? () => _ = ShowWhatsNewAsync() : null),
             MapPageId => MapPage(),
+            SeasonalPageId => CreateSeasonalPage(playlist!),
             _ => DiagnosticsPage()
         };
         AppLocalization.ApplyTo(page);
         content.Content = page;
-        if (sourceChip is not null) sourceChip.Visibility = navigation.SelectedIndex == MapPageId ? Visibility.Collapsed : Visibility.Visible;
+        if (sourceChip is not null) sourceChip.Visibility = navigation.SelectedIndex is MapPageId or SeasonalPageId ? Visibility.Collapsed : Visibility.Visible;
         if (preserveScroll && page is ScrollViewer newScroll)
         {
             _ = Dispatcher.BeginInvoke(() => newScroll.ScrollToVerticalOffset(previousOffset), DispatcherPriority.Loaded);
         }
+    }
+
+    private ScrollViewer CreateSeasonalPage(SeasonalCatalog catalog)
+    {
+        const string key = "seasonal.units";
+        var units = Enum.TryParse<SeasonalUnitSystem>(store.GetAppSetting(key), true, out var saved) && Enum.IsDefined(saved)
+            ? saved : SeasonalUnitSystem.Metric;
+        return new SeasonalPage(catalog, () => DateTimeOffset.UtcNow, units,
+            value => store.SetAppSetting(key, value.ToString()), AppLocalization.CurrentLanguage == "en", seasonalCompletion).CreateViewport();
     }
 
     private UIElement CurrentCompetitionPage()
@@ -2192,7 +2227,7 @@ internal sealed partial class MainWindow : Window
                 Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(7, 0, 0, 0)
             };
-            delete.Click += (_, _) =>
+            delete.Click += async (_, _) =>
             {
                 if (AppDialog.Show(
                         AppLocalization.Format(
@@ -2203,10 +2238,18 @@ internal sealed partial class MainWindow : Window
                         AppLocalization.Literal("确认删除自定义赛道"),
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-                store.DeleteTrack(summary.Id);
-                trackPreviewCache.Remove(summary.Id);
-                if (lapModule.CurrentTrack?.Id == summary.Id) lapModule.ResetTrackLearning();
-                RenderSelectedPage();
+                delete.IsEnabled = false;
+                try
+                {
+                    await Task.Run(() => lapModule.DeleteCustomTrack(summary.Id));
+                    trackPreviewCache.Remove(summary.Id);
+                    RenderSelectedPage();
+                }
+                catch (Exception exception)
+                {
+                    AppDialog.Show(exception.Message, AppLocalization.Literal("操作失败"), MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                finally { delete.IsEnabled = true; }
             };
             actions.Children.Add(delete);
             details.Children.Add(actions);

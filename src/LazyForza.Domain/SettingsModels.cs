@@ -47,14 +47,59 @@ public sealed record OverlayLayout(
     double? EstateRaceHudWidth = null,
     double? EstateRaceHudHeight = null,
     double EstateRaceBackdropOpacity = 1,
-    bool ShowShiftIndicators = true);
+    bool ShowShiftIndicators = true,
+    string DashboardThemeId = TelemetryHudThemeIds.Classic,
+    string LapThemeId = TelemetryHudThemeIds.Classic,
+    bool? ShowClassicLapHud = null,
+    bool? ShowFormulaLapHud = null,
+    double? FormulaLapHudLeft = null,
+    double? FormulaLapHudTop = null,
+    double? FormulaLapHudScale = null,
+    bool? FormulaLapHudAttachedToDashboard = null,
+    DashboardWidgetLayout? ClassicDashboardWidgets = null,
+    DashboardWidgetLayout? FormulaDashboardWidgets = null,
+    SeasonalFinishHudSettings? SeasonalFinishHud = null);
+
+public sealed record SeasonalFinishHudSettings(
+    bool Enabled = false, double? Left = null, double? Top = null,
+    double Scale = 1, double Opacity = 1, double Seconds = 12)
+{
+    public const double CardWidth = 350;
+    public const double CardHeight = 191;
+    public const double MinimumSeconds = 4;
+    public const double MaximumSeconds = 30;
+
+    public static SeasonalFinishHudSettings Normalize(SeasonalFinishHudSettings? value)
+    {
+        var settings = value ?? new();
+        return settings with
+        {
+            Left = settings.Left is double x && double.IsFinite(x) ? x : null,
+            Top = settings.Top is double y && double.IsFinite(y) ? y : null,
+            Scale = OverlayScaleSettings.Normalize(settings.Scale),
+            Opacity = double.IsFinite(settings.Opacity) ? Math.Clamp(settings.Opacity, .25, 1) : 1,
+            Seconds = double.IsFinite(settings.Seconds) ? Math.Clamp(settings.Seconds, MinimumSeconds, MaximumSeconds) : 12
+        };
+    }
+}
+
+public static class TelemetryHudThemeIds
+{
+    public const string Classic = "classic";
+    public const string Formula = "formula";
+
+    // Unknown IDs survive a round trip through an older client.
+    public static string Normalize(string? id) => string.IsNullOrWhiteSpace(id) ? Classic : id.Trim();
+    public static bool IsFormula(string? id) => string.Equals(id?.Trim(), Formula, StringComparison.OrdinalIgnoreCase);
+}
 
 public enum OverlayHudKind
 {
     Dashboard,
     Lap,
     Drift,
-    EstateRace
+    EstateRace,
+    FormulaLap
 }
 
 public enum DashboardWidgetKind
@@ -273,7 +318,7 @@ public static class DashboardWidgetLayoutSettings
 
     public static DashboardWidgetLayout CreateDefault() => DefaultValue;
 
-    public static DashboardWidgetLayout Normalize(DashboardWidgetLayout? value)
+    public static DashboardWidgetLayout Normalize(DashboardWidgetLayout? value, string? themeId = null)
     {
         if (value is null) return DefaultValue;
         var source = value;
@@ -281,12 +326,21 @@ public static class DashboardWidgetLayoutSettings
         foreach (var kind in Enum.GetValues<DashboardWidgetKind>())
             normalized = normalized.Set(
                 kind,
-                ClampToCanvas(kind, source.Get(kind)));
+                ClampToCanvas(kind, source.Get(kind), themeId));
         return normalized;
     }
 
     public static DashboardWidgetNormalizedBounds DefaultBounds(
-        DashboardWidgetKind kind) => kind switch
+        DashboardWidgetKind kind, string? themeId = null) => TelemetryHudThemeIds.IsFormula(themeId) ? kind switch
+        {
+            DashboardWidgetKind.RpmArc => new(442d / 1500, 13d / 380, 616d / 1500, 43d / 380),
+            DashboardWidgetKind.SpeedGear => new(612d / 1500, 82d / 380, 798d / 1500, 270d / 380),
+            DashboardWidgetKind.EngineOutput => new(90d / 1500, 86d / 380, 1320d / 1500, 274d / 380),
+            DashboardWidgetKind.Tires => new(90d / 1500, 202d / 380, 412d / 1500, 158d / 380),
+            DashboardWidgetKind.Pedals => new(510d / 1500, 96d / 380, 480d / 1500, 255d / 380),
+            DashboardWidgetKind.Steering => new(620d / 1500, 346d / 380, 260d / 1500, 31d / 380),
+            _ => new(1144d / 1500, 204d / 380, 120d / 1500, 38d / 380)
+        } : kind switch
         {
             DashboardWidgetKind.RpmArc => new(0.055, 0.035, 0.89, 0.39),
             DashboardWidgetKind.SpeedGear => new(0.245, 0.195, 0.25, 0.43),
@@ -299,9 +353,9 @@ public static class DashboardWidgetLayoutSettings
 
     public static DashboardWidgetPlacement ClampToCanvas(
         DashboardWidgetKind kind,
-        DashboardWidgetPlacement placement)
+        DashboardWidgetPlacement placement, string? themeId = null)
     {
-        var bounds = DefaultBounds(kind);
+        var bounds = DefaultBounds(kind, themeId);
         var normalized = NormalizePlacement(placement);
         return normalized with
         {
@@ -339,7 +393,7 @@ public readonly record struct OverlayHudBounds(
     public double CenterY => Top + Height / 2;
 }
 
-public static class OverlayLayoutGeometry
+public static partial class OverlayLayoutGeometry
 {
     public static OverlayLayout Normalize(OverlayLayout value)
     {
@@ -348,6 +402,19 @@ public static class OverlayLayoutGeometry
         var left = Finite(value.Left, 622.5);
         var top = Finite(value.Top, 688);
         var scale = OverlayScaleSettings.Normalize(value.Scale);
+        var legacyFormula = value.ShowClassicLapHud is null && value.ShowFormulaLapHud is null &&
+                            TelemetryHudThemeIds.IsFormula(value.LapThemeId);
+        var dashboardTheme = TelemetryHudThemeIds.Normalize(value.DashboardThemeId);
+        var activeWidgets = DashboardWidgetLayoutSettings.Normalize(value.DashboardWidgets ??
+            (TelemetryHudThemeIds.IsFormula(dashboardTheme) ? value.FormulaDashboardWidgets : value.ClassicDashboardWidgets), dashboardTheme);
+        var legacyFormulaScale = value.LapHudAttachedToDashboard ? scale : OverlayScaleSettings.Normalize(value.LapHudScale ?? scale);
+        var formulaLeft = value.FormulaLapHudLeft;
+        var formulaTop = value.FormulaLapHudTop;
+        if (legacyFormula)
+        {
+            formulaLeft = value.LapHudAttachedToDashboard ? left + width * .45 * scale / 2 : Finite(value.LapHudLeft, left);
+            formulaTop = value.LapHudAttachedToDashboard ? top - width * .55 * 270 / 750 * scale - 16 : Finite(value.LapHudTop, top);
+        }
         var normalized = value with
         {
             Left = left,
@@ -355,11 +422,23 @@ public static class OverlayLayoutGeometry
             Width = width,
             Height = height,
             Scale = scale,
+            SeasonalFinishHud = SeasonalFinishHudSettings.Normalize(value.SeasonalFinishHud),
             Opacity = double.IsFinite(value.Opacity) ? Math.Clamp(value.Opacity, 0.25, 1) : 1,
             EstateRaceBackdropOpacity = double.IsFinite(value.EstateRaceBackdropOpacity)
                 ? Math.Clamp(value.EstateRaceBackdropOpacity, 0, 1) : 1,
-            DashboardWidgets = DashboardWidgetLayoutSettings.Normalize(
-                value.DashboardWidgets),
+            DashboardThemeId = dashboardTheme,
+            // Kept for older layout readers; FORMULA is now an independent HUD.
+            LapThemeId = TelemetryHudThemeIds.IsFormula(value.LapThemeId) ? TelemetryHudThemeIds.Classic : TelemetryHudThemeIds.Normalize(value.LapThemeId),
+            ShowClassicLapHud = value.ShowClassicLapHud ?? !legacyFormula,
+            ShowFormulaLapHud = value.ShowFormulaLapHud ?? legacyFormula,
+            FormulaLapHudLeft = formulaLeft is null ? null : Finite(formulaLeft, left),
+            FormulaLapHudTop = formulaTop is null ? null : Finite(formulaTop, top),
+            FormulaLapHudScale = OverlayScaleSettings.Normalize(value.FormulaLapHudScale ?? (legacyFormula ? legacyFormulaScale : scale)),
+            FormulaLapHudAttachedToDashboard = value.FormulaLapHudAttachedToDashboard ?? (legacyFormula && value.LapHudAttachedToDashboard),
+            DashboardWidgets = activeWidgets,
+            ClassicDashboardWidgets = string.Equals(dashboardTheme, TelemetryHudThemeIds.Classic, StringComparison.OrdinalIgnoreCase)
+                ? activeWidgets : value.ClassicDashboardWidgets,
+            FormulaDashboardWidgets = TelemetryHudThemeIds.IsFormula(dashboardTheme) ? activeWidgets : value.FormulaDashboardWidgets,
             EstateRaceWidgets = EstateRaceHudLayoutSettings.Normalize(
                 value.EstateRaceWidgets),
             EstateRaceHudLeft = Finite(value.EstateRaceHudLeft, left),
@@ -371,14 +450,15 @@ public static class OverlayLayoutGeometry
                 value.EstateRaceHudHeight ?? OverlayScaleSettings.ScaledDimension(height, scale),
                 OverlayScaleSettings.ScaledDimension(height, scale))
         };
-        var withLap = value.LapHudAttachedToDashboard
+        if (legacyFormula) normalized = normalized with { LapHudLeft = left, LapHudTop = top, LapHudScale = scale, LapHudAttachedToDashboard = true };
+        var withLap = normalized.LapHudAttachedToDashboard
             ? AttachLapToDashboard(normalized)
             : normalized with
             {
-                LapHudLeft = Finite(value.LapHudLeft, left),
-                LapHudTop = Finite(value.LapHudTop, top),
+                LapHudLeft = Finite(normalized.LapHudLeft, left),
+                LapHudTop = Finite(normalized.LapHudTop, top),
                 LapHudScale = OverlayScaleSettings.Normalize(
-                    value.LapHudScale ?? scale),
+                    normalized.LapHudScale ?? scale),
                 LapHudAttachedToDashboard = false
             };
         var driftScale = OverlayScaleSettings.Normalize(
@@ -387,7 +467,7 @@ public static class OverlayLayoutGeometry
             left +
             OverlayScaleSettings.ScaledDimension(width, scale) +
             24;
-        return withLap with
+        var withDrift = withLap with
         {
             DriftHudLeft = Finite(
                 value.DriftHudLeft,
@@ -395,6 +475,7 @@ public static class OverlayLayoutGeometry
             DriftHudTop = Finite(value.DriftHudTop, top),
             DriftHudScale = driftScale
         };
+        return withDrift.FormulaLapHudAttachedToDashboard == true ? AttachFormulaLapToDashboardCore(withDrift) : withDrift;
     }
 
     public static OverlayHudBounds Bounds(
@@ -406,14 +487,17 @@ public static class OverlayLayoutGeometry
         {
             OverlayHudKind.Dashboard => layout.Scale,
             OverlayHudKind.Lap => layout.LapHudScale ?? layout.Scale,
+            OverlayHudKind.FormulaLap => layout.FormulaLapHudScale ?? layout.Scale,
             OverlayHudKind.Drift => layout.DriftHudScale ?? layout.Scale,
             _ => 1
         };
+        var baseSize = BaseSize(layout, kind);
         return new OverlayHudBounds(
             kind switch
             {
                 OverlayHudKind.Dashboard => layout.Left,
                 OverlayHudKind.Lap => layout.LapHudLeft ?? layout.Left,
+                OverlayHudKind.FormulaLap => layout.FormulaLapHudLeft ?? DefaultFormulaLapLeft(layout),
                 OverlayHudKind.Drift => layout.DriftHudLeft ?? layout.Left,
                 _ => layout.EstateRaceHudLeft ?? layout.Left
             },
@@ -421,40 +505,68 @@ public static class OverlayLayoutGeometry
             {
                 OverlayHudKind.Dashboard => layout.Top,
                 OverlayHudKind.Lap => layout.LapHudTop ?? layout.Top,
+                OverlayHudKind.FormulaLap => layout.FormulaLapHudTop ?? layout.Top,
                 OverlayHudKind.Drift => layout.DriftHudTop ?? layout.Top,
                 _ => layout.EstateRaceHudTop ?? layout.Top
             },
             kind == OverlayHudKind.EstateRace
                 ? layout.EstateRaceHudWidth ?? OverlayScaleSettings.ScaledDimension(layout.Width, layout.Scale)
-                : OverlayScaleSettings.ScaledDimension(layout.Width, scale),
+                : OverlayScaleSettings.ScaledDimension(baseSize.Width, scale),
             kind == OverlayHudKind.EstateRace
                 ? layout.EstateRaceHudHeight ?? OverlayScaleSettings.ScaledDimension(layout.Height, layout.Scale)
-                : OverlayScaleSettings.ScaledDimension(layout.Height, scale));
+                : OverlayScaleSettings.ScaledDimension(baseSize.Height, scale));
+    }
+
+    public static (double Width, double Height) BaseSize(OverlayLayout value, OverlayHudKind kind)
+    {
+        var width = FinitePositive(value.Width, 1338.3333333333335);
+        if (kind == OverlayHudKind.Dashboard && TelemetryHudThemeIds.IsFormula(value.DashboardThemeId))
+            return (width, width * 380 / 1500);
+        if (kind == OverlayHudKind.FormulaLap)
+            return (width * 0.55, width * 0.55 * 270 / 750);
+        return (width, FinitePositive(value.Height, 753.3333333333334));
+    }
+
+    public static OverlayLayout ChangeTheme(OverlayLayout value, OverlayHudKind kind, string themeId)
+    {
+        if (kind is not (OverlayHudKind.Dashboard or OverlayHudKind.Lap))
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        var normalized = Normalize(value);
+        if (kind == OverlayHudKind.Lap)
+            return normalized with { ShowClassicLapHud = !TelemetryHudThemeIds.IsFormula(themeId), ShowFormulaLapHud = TelemetryHudThemeIds.IsFormula(themeId) };
+        var current = Bounds(normalized, kind);
+        var nextTheme = TelemetryHudThemeIds.Normalize(themeId);
+        var nextWidgets = TelemetryHudThemeIds.IsFormula(nextTheme) ? normalized.FormulaDashboardWidgets
+            : string.Equals(nextTheme, TelemetryHudThemeIds.Classic, StringComparison.OrdinalIgnoreCase) ? normalized.ClassicDashboardWidgets : normalized.DashboardWidgets;
+        var changed = normalized with { DashboardThemeId = nextTheme, DashboardWidgets = nextWidgets ?? DashboardWidgetLayoutSettings.Default };
+        var next = Bounds(changed, kind);
+        return Move(changed, kind, current.CenterX - next.Width / 2, current.CenterY - next.Height / 2);
     }
 
     public static OverlayHudBounds UnionBounds(OverlayLayout value)
     {
-        var dashboard = Bounds(value, OverlayHudKind.Dashboard);
-        var lap = Bounds(value, OverlayHudKind.Lap);
-        var drift = Bounds(value, OverlayHudKind.Drift);
-        var estateRace = Bounds(value, OverlayHudKind.EstateRace);
-        var left = Math.Min(estateRace.Left, Math.Min(dashboard.Left, Math.Min(lap.Left, drift.Left)));
-        var top = Math.Min(estateRace.Top, Math.Min(dashboard.Top, Math.Min(lap.Top, drift.Top)));
-        var right = Math.Max(estateRace.Right, Math.Max(dashboard.Right, Math.Max(lap.Right, drift.Right)));
-        var bottom = Math.Max(
-            estateRace.Bottom,
-            Math.Max(dashboard.Bottom, Math.Max(lap.Bottom, drift.Bottom)));
+        var normalized = Normalize(value);
+        var bounds = Enum.GetValues<OverlayHudKind>().Where(kind => IsEnabled(normalized, kind)).Select(kind => Bounds(normalized, kind)).ToArray();
+        var left = bounds.Min(item => item.Left);
+        var top = bounds.Min(item => item.Top);
+        var right = bounds.Max(item => item.Right);
+        var bottom = bounds.Max(item => item.Bottom);
         return new OverlayHudBounds(left, top, right - left, bottom - top);
     }
 
     public static OverlayLayout AttachLapToDashboard(OverlayLayout value)
     {
         var scale = OverlayScaleSettings.Normalize(value.Scale);
+        var separatePanels = TelemetryHudThemeIds.IsFormula(value.DashboardThemeId);
+        var dashboardSize = BaseSize(value, OverlayHudKind.Dashboard);
+        var lapSize = BaseSize(value, OverlayHudKind.Lap);
+        var left = Finite(value.Left, 622.5);
+        var top = Finite(value.Top, 688);
         return value with
         {
             Scale = scale,
-            LapHudLeft = Finite(value.Left, 622.5),
-            LapHudTop = Finite(value.Top, 688),
+            LapHudLeft = separatePanels ? left + (dashboardSize.Width - lapSize.Width) * scale / 2 : left,
+            LapHudTop = separatePanels ? top - lapSize.Height * scale - 16 : top,
             LapHudScale = scale,
             LapHudAttachedToDashboard = true
         };
@@ -485,9 +597,7 @@ public static class OverlayLayoutGeometry
         if (kind == OverlayHudKind.Dashboard)
         {
             var moved = normalized with { Left = left, Top = top };
-            return normalized.LapHudAttachedToDashboard
-                ? AttachLapToDashboard(moved)
-                : moved;
+            return Normalize(moved);
         }
 
         if (kind == OverlayHudKind.Lap)
@@ -498,6 +608,9 @@ public static class OverlayLayoutGeometry
                 LapHudTop = top
             };
         }
+
+        if (kind == OverlayHudKind.FormulaLap)
+            return normalized with { FormulaLapHudLeft = left, FormulaLapHudTop = top, FormulaLapHudAttachedToDashboard = false };
 
         if (kind == OverlayHudKind.EstateRace)
         {
@@ -525,8 +638,9 @@ public static class OverlayLayoutGeometry
             return normalized;
         var current = Bounds(normalized, kind);
         nextScale = OverlayScaleSettings.Normalize(nextScale);
-        var width = OverlayScaleSettings.ScaledDimension(normalized.Width, nextScale);
-        var height = OverlayScaleSettings.ScaledDimension(normalized.Height, nextScale);
+        var baseSize = BaseSize(normalized, kind);
+        var width = OverlayScaleSettings.ScaledDimension(baseSize.Width, nextScale);
+        var height = OverlayScaleSettings.ScaledDimension(baseSize.Height, nextScale);
         var left = current.CenterX - width / 2;
         var top = current.CenterY - height / 2;
 
@@ -538,9 +652,7 @@ public static class OverlayLayoutGeometry
                 Top = top,
                 Scale = nextScale
             };
-            return normalized.LapHudAttachedToDashboard
-                ? AttachLapToDashboard(scaled)
-                : scaled;
+            return Normalize(scaled);
         }
 
         if (kind == OverlayHudKind.Lap)
@@ -552,6 +664,8 @@ public static class OverlayLayoutGeometry
                 LapHudScale = nextScale
             };
         }
+        if (kind == OverlayHudKind.FormulaLap)
+            return normalized with { FormulaLapHudLeft = left, FormulaLapHudTop = top, FormulaLapHudScale = nextScale, FormulaLapHudAttachedToDashboard = false };
         return normalized with
         {
             DriftHudLeft = left,

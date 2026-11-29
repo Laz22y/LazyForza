@@ -7,6 +7,8 @@ namespace LazyForza.App;
 
 internal sealed partial class MainWindow
 {
+    private bool showMapSummary;
+
     private UIElement MapPage()
     {
         mapWorkspace = new(store, directories, footprints, telemetry, id =>
@@ -14,7 +16,8 @@ internal sealed partial class MainWindow
             var track = store.ListTracks().FirstOrDefault(t => t.Id == id);
             var module = moduleManager.Modules.OfType<LazyForza.Modules.LapAnalysis.LapAnalysisModule>().FirstOrDefault();
             if (track is not null && module is not null) OpenTrackAnalysis(track, module);
-        });
+        }, showSummary: showMapSummary);
+        showMapSummary = false;
         if (mapTrackToOpen is { } id) { mapWorkspace.OpenTrack(id); mapTrackToOpen = null; }
         return mapWorkspace;
     }

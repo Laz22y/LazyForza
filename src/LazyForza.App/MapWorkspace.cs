@@ -59,7 +59,8 @@ internal sealed partial class MapWorkspace : UserControl, IDisposable
     internal void SelectQaTab(int value) => SelectTab(value);
     internal void SelectQaRegions(params string[] ids) { selectedRegions.UnionWith(ids); ApplyTrackFilters(); }
 
-    public MapWorkspace(LazyForzaStore store, DataDirectoryService directories, FootprintRecorder? recorder, ITelemetryFeed? telemetry = null, Action<Guid>? openAnalysis = null)
+    public MapWorkspace(LazyForzaStore store, DataDirectoryService directories, FootprintRecorder? recorder,
+        ITelemetryFeed? telemetry = null, Action<Guid>? openAnalysis = null, bool showSummary = false)
     {
         this.store = store; this.directories = directories; this.recorder = recorder;
         summaryPlayback = new(summaryMap);
@@ -109,7 +110,7 @@ internal sealed partial class MapWorkspace : UserControl, IDisposable
         }, Dispatcher);
         Loaded += async (_, _) => { timer.Start(); if (cache is null && !loading) await OpenMapAsync(); };
         Unloaded += (_, _) => { timer.Stop(); CloseFlyout(); };
-        SelectTab(0); RefreshStatus();
+        SelectTab(showSummary ? 1 : 0); RefreshStatus();
     }
     public void OpenTrack(Guid id)
     {

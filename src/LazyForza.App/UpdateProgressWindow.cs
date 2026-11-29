@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Interop;
 using LazyForza.Update;
 
 namespace LazyForza.App;
@@ -15,6 +16,7 @@ internal sealed class UpdateProgressWindow : AppWindow
 
     public UpdateProgressWindow(Window owner, string version, bool canCancel = true)
     {
+        _ = new WindowInteropHelper(owner).EnsureHandle();
         Owner = owner;
         Title = "更新 LazyForza";
         Width = 460;

@@ -94,6 +94,11 @@ internal sealed class LapPersistenceWorker
 
     private void Execute(LapPersistenceCommand command)
     {
+        if (command.TimingCorrection is { } corrected)
+        {
+            store.UpdateLapTiming(corrected.Id, corrected.TotalSeconds, corrected.Segments.LastOrDefault());
+            return;
+        }
         if (command.CheckpointId is Guid checkpointId)
         {
             RecordedLapCapture? latest;
@@ -157,6 +162,7 @@ internal readonly record struct LapPersistenceCommand(
     public IReadOnlyList<SectorDefinition>? NewSectors { get; init; }
     public Guid? DiscardCaptureId { get; init; }
     public Guid? CheckpointId { get; init; }
+    public LapRecord? TimingCorrection { get; init; }
     public static LapPersistenceCommand Save(LapRecord lap) => new(lap, null, null, null, null);
     public static LapPersistenceCommand Delete(Guid lapId) => new(null, lapId, null, null, null);
     public static LapPersistenceCommand DeleteTrack(

@@ -1783,7 +1783,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
             TrackMatchState.Confirmed,
             updated.ProjectionRatio,
             updated.MapName ?? "地产环道",
-            currentSector,
+            showingPreviousLap ? Math.Max(0, activeSectors.Count - 1) : currentSector,
             comparisons,
             activeTrack is null ? 0 : Math.Clamp(maximumProgress / Math.Max(1, activeTrack.LengthMeters), 0, 1),
             updated.CompletedLaps,
@@ -1792,7 +1792,15 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
         {
             CurrentLapSeconds = updated.CurrentLapSeconds,
             CompetitionSessionId = timingSessionId,
-            CumulativeHistoricalDeltaSeconds = cumulativeHistoricalDelta
+            CumulativeHistoricalDeltaSeconds = cumulativeHistoricalDelta,
+            CumulativeDeltaIsCompletedLap = heldCumulativeHistoricalDeltaSeconds is not null,
+            CurrentLapNumber = updated.CompletedLaps + 1,
+            HasLapTime = updated.Phase is EstateCircuitPhase.TimingLap or EstateCircuitPhase.CapturingReferenceLap or EstateCircuitPhase.ValidatingLap,
+            PreviousLapSeconds = lastLapSeconds,
+            PreviousLapValid = lastCompletedLap?.IsBestLapEligible ?? true,
+            ReferenceLapSeconds = historicalReferenceLap?.TotalSeconds,
+            CurrentSectorProgress = LapHudDisplayTiming.SectorProgress(activeSectors,
+                showingPreviousLap ? activeSectors.Count - 1 : currentSector, maximumProgress, showingPreviousLap)
         });
     }
 

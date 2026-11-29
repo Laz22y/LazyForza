@@ -30,8 +30,13 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
     private readonly List<LapSummary> visibleLaps = [];
     private readonly Dictionary<Guid, LapRecord> visibleLapDetails = [];
     private readonly List<CompatibleTrack> compatibleTracks = [];
+    private int trackMetadataVersion;
     private readonly Dictionary<Guid, AutomaticMatchCandidate> automaticMatchCandidates = [];
     private readonly List<TrackMatchCandidateDiagnostic> automaticMatchCoarseEliminated = [];
+    private int fineCandidateCursor;
+    private AutomaticMatchCandidate[] fineSweepCandidates = [];
+    private Fh6RawTelemetry? fineSweepSample;
+    private bool fineSweepComplete;
     private readonly object lapGate = new();
     private ITelemetrySubscription? subscription;
     private CancellationTokenSource? runCancellation;
@@ -87,7 +92,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
     private double?[] completedSectorTimes { get => lifecycle.CompletedSectorTimes; set => lifecycle.CompletedSectorTimes = value; }
     private Guid sessionId { get => lifecycle.SessionId; set => lifecycle.SessionId = value; }
     private int validProjectionSamples { get => lifecycle.ValidProjectionSamples; set => lifecycle.ValidProjectionSamples = value; }
-    private int invalidProjectionSamples { get => lifecycle.InvalidProjectionSamples; set => lifecycle.InvalidProjectionSamples = value; }
+    private int invalidProjectionSamples => lifecycle.InvalidProjectionTimes.Count;
     private DateTimeOffset lapStartedAt { get => lifecycle.LapStartedAt; set => lifecycle.LapStartedAt = value; }
     private bool currentLapInvalidated { get => lifecycle.CurrentLapInvalidated; set => lifecycle.CurrentLapInvalidated = value; }
     private DateTimeOffset? nonCompetitionDrivingSince { get => lifecycle.NonCompetitionDrivingSince; set => lifecycle.NonCompetitionDrivingSince = value; }
@@ -100,10 +105,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
     private bool automaticMatchStartedAtConfirmedLine { get => automaticMatch.StartedAtConfirmedLine; set => automaticMatch.StartedAtConfirmedLine = value; }
     private bool automaticMatchRouteAcquired { get => automaticMatch.RouteAcquired; set => automaticMatch.RouteAcquired = value; }
     private bool automaticMatchHasSharedStart { get => automaticMatch.HasSharedStart; set => automaticMatch.HasSharedStart = value; }
-    private double automaticMatchTravelMeters { get => automaticMatch.TravelMeters; set => automaticMatch.TravelMeters = value; }
+    private double automaticMatchTravelMeters => automaticMatch.TravelMeters;
     private int automaticMatchCoarseEligibleCount { get => automaticMatch.CoarseEligibleCount; set => automaticMatch.CoarseEligibleCount = value; }
-    private Vector3F? automaticMatchPreviousPosition { get => automaticMatch.PreviousPosition; set => automaticMatch.PreviousPosition = value; }
-    private DateTimeOffset automaticMatchStartedAt { get => automaticMatch.StartedAt; set => automaticMatch.StartedAt = value; }
 
     public LapAnalysisModule(
         LazyForzaStore store,
@@ -121,6 +124,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             true))
     {
         this.store = store;
+        trackMetadataVersion = store.TrackMetadataVersion;
         LoadDeltaOptions();
         recordUnmatchedTracks = bool.TryParse(store.GetAppSetting(RecordUnmatchedTracksSettingKey), out var recordUnmatched) && recordUnmatched;
         this.getOverlayLayout = getOverlayLayout ?? (() => new OverlayLayout());
@@ -187,7 +191,9 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             var suggested = diagnostics.TopCandidates
                 .Select((candidate, index) => (candidate, rank: index + 1))
                 .ToDictionary(item => item.candidate.TrackId, item => item);
-            return compatibleTracks
+            CompatibleTrack[] available;
+            lock (recordedRouteManagementGate) available = compatibleTracks.ToArray();
+            return available
                 .Select(candidate =>
                 {
                     suggested.TryGetValue(candidate.Track.Id, out var match);
@@ -332,10 +338,12 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
 
     private void ObserveFrame(TelemetryFrame frame)
     {
+        RefreshTrackMetadata();
         ApplyEnrolledTrack();
         var raw = frame.Raw;
         if (!TelemetryContextClassifier.IsCompetition(raw))
         {
+            ObserveBetweenRaces(frame);
             if (competitionActive && TelemetryContextClassifier.IsDriving(raw))
             {
                 nonCompetitionDrivingSince ??= frame.ArrivalTime;
@@ -385,6 +393,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                         : recoveredFinalLap is null
                             ? $"Sustained non-competition driving ended session {sessionId}."
                             : $"Sustained non-competition driving ended session {sessionId}; recovered final lap {recoveredFinalLap.Id} without a timer reset.");
+                    PublishCompetitionEnd(frame, recoveredFinalLap, nextCompetition: false);
                     EndCompetitionSession();
                 }
                 PublishWaitingForCompetition(frame);
@@ -408,18 +417,20 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
 
         if (competitionActive)
         {
-            if (ShouldBeginNewCompetitionSession(raw))
+            if (ShouldBeginNewCompetitionSession(frame))
             {
                 var recoveredFinalLap = TryCompletePendingLapAtCompetitionEnd();
                 LogIfInitialized(recoveredFinalLap is null
                     ? $"Detected a new competition from the reset clock and finish/new-grid evidence; closing session {sessionId}."
                     : $"Detected a new competition from the reset clock and finish/new-grid evidence; recovered final lap {recoveredFinalLap.Id} before closing session {sessionId}.");
+                PublishCompetitionEnd(frame, recoveredFinalLap, nextCompetition: true);
                 ResetCompetitionSession();
                 competitionActive = false;
             }
             else if (competitionSignalSuspended)
             {
                 competitionSignalSuspended = false;
+                ClearBetweenRaces();
                 LogIfInitialized($"Competition signal resumed; continuing session {sessionId}.");
             }
         }
@@ -435,7 +446,10 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         var lapTimerWentBack = previousCurrentLap is float previousLapTime && raw.CurrentLap < previousLapTime - 0.2f;
         var raceTimerWentBack = previousCurrentRaceTime is float previousRaceTime &&
             raw.CurrentRaceTime < previousRaceTime - 0.2f;
-        var sameLapTimerReset = !lapNumberAdvanced && lapTimerWentBack && !raceTimerWentBack &&
+        var shortGridReset = waitingForInitialStartLine && raw.CurrentRaceTime <= 5 &&
+            raw.CurrentRaceTime > previousCurrentRaceTime && raw.CurrentLap is >= 0 and <= .05f &&
+            previousCurrentLap > raw.CurrentLap + .01f;
+        var sameLapTimerReset = !lapNumberAdvanced && (lapTimerWentBack || shortGridReset) && !raceTimerWentBack &&
             previousLapNumber == raw.LapNumber;
         var timerResetAtStartLine = sameLapTimerReset &&
             (waitingForInitialStartLine ||
@@ -443,13 +457,19 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         var crossingSignal = lapNumberAdvanced || timerResetAtStartLine;
         var lastLapUpdated = raw.LastLap > 0 && Math.Abs(raw.LastLap - lastLapValueAtLapStart) > 0.0005f;
         var pointToPointFinishReset = track?.LayoutKind == TrackLayoutKind.PointToPoint && lapNumberAdvanced;
+        var officialResultChanged = lastLapUpdated && raw.LastLap != previousLastLap;
         var finalLapSignal = !lapNumberWentBack && !raceTimerWentBack &&
                              (!lapTimerWentBack || pointToPointFinishReset) &&
-                             lastLapUpdated &&
+                             officialResultChanged &&
                              (track?.LayoutKind == TrackLayoutKind.PointToPoint || !crossingSignal) &&
-                             IsPendingRouteCompleteAtFinish(raw.Position, raw.CurrentLap, true);
-        var crossed = (crossingSignal || finalLapSignal) && frame.ArrivalTime - lastCrossingAt >= TimeSpan.FromSeconds(2);
-        var initialStartCrossing = crossed && crossingSignal && !finalLapSignal && waitingForInitialStartLine;
+                             IsPendingRouteCompleteAtFinish(raw.Position, raw.CurrentLap, true, raw.LastLap);
+        var startsFollowingLap = lifecycle.AwaitingCircuitClockReset && !lapNumberWentBack && !raceTimerWentBack &&
+                                 lapTimerWentBack && raw.CurrentLap <= 2;
+        var crossed = startsFollowingLap ||
+                      (crossingSignal || finalLapSignal) && frame.ArrivalTime - lastCrossingAt >= TimeSpan.FromSeconds(2);
+        var initialStartCrossing = startsFollowingLap || crossed && crossingSignal && !finalLapSignal && waitingForInitialStartLine;
+        if (lapNumberWentBack || raceTimerWentBack) lifecycle.AwaitingCircuitClockReset = false;
+        ObserveDelayedLapResult(frame, officialResultChanged, lapNumberWentBack || raceTimerWentBack);
         if (crossed)
         {
             lastCrossingAt = frame.ArrivalTime;
@@ -457,14 +477,17 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 $"Lap crossing detected ({(finalLapSignal ? "last-lap update" : "timer/lap-number")}): lap={raw.LapNumber}, current={raw.CurrentLap:0.000}, last={raw.LastLap:0.000}, race={raw.CurrentRaceTime:0.000}, samples={currentSamples.Count}.");
         }
         var rewound = lapNumberWentBack || !crossed && lapTimerWentBack;
+        if (rewound || raceTimerWentBack || startsFollowingLap) finishedTrackEvidence = null;
+        if (rewound || raceTimerWentBack) lastCircuitCrossing = null;
         if (rewound)
             LogIfInitialized(
                 $"Rewind detected: lap={raw.LapNumber}, current={raw.CurrentLap:0.000}; preserving session {sessionId}.");
         if (crossed) waitingForInitialStartLine = false;
 
-        if (!forceTrackLearning && !automaticMatchLocked && track?.TimingKind != TrackTimingKind.EstateGeometry)
+        if (!forceTrackLearning && !automaticMatchLocked)
         {
-            if (compatibleTracks.Count > 0) ObserveAutomaticTrackMatch(frame, initialStartCrossing);
+            if (rewound && RestoreMatchBeforeRewind(frame, lapNumberWentBack)) rewound = false;
+            if (compatibleTracks.Count > 0) ObserveAutomaticTrackMatch(frame, crossed && crossingSignal && !finalLapSignal);
             if (automaticMatchLocked) DiscardUnmatchedCapture();
             else ObserveUnmatchedCapture(frame, crossed, rewound, lastLapUpdated && previousLastLap != raw.LastLap);
             UpdatePrevious(raw);
@@ -615,6 +638,9 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 }
                 if (completedLap is not null)
                 {
+                    RememberFinishCrossing(frame, completedLap, finalLapSignal);
+                    lifecycle.AwaitingOfficialResult = !lastLapUpdated && track.LayoutKind == TrackLayoutKind.Circuit
+                        ? completedLap : null;
                     heldComparisons = BuildCompletedComparisons(completedLap);
                     heldCumulativeHistoricalDeltaSeconds = CompletedLapDelta(completedLap, historicalReference);
                     heldCumulativeHistoricalDeltaUntil = heldCumulativeHistoricalDeltaSeconds is null
@@ -622,7 +648,9 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                         : frame.ArrivalTime + LapHudDisplayTiming.CumulativeHistoricalDeltaDuration;
                     holdComparisonsUntil = frame.ArrivalTime + CompletedLapHoldDuration();
                 }
-                if (finalLapSignal)
+                lifecycle.AwaitingCircuitClockReset = track.LayoutKind == TrackLayoutKind.Circuit &&
+                    raw.CurrentLap >= 5 && !lapTimerWentBack && (finalLapSignal || lapNumberAdvanced);
+                if (finalLapSignal || lifecycle.AwaitingCircuitClockReset)
                 {
                     lapArmed = false;
                 }
@@ -685,7 +713,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         else
         {
             confidentProjectionCount = Math.Max(0, confidentProjectionCount - 3);
-            invalidProjectionSamples++;
+            if (lapArmed) lifecycle.InvalidProjectionTimes.Add(raw.CurrentLap);
         }
 
         var matchState = confidentProjectionCount >= 30 ? TrackMatchState.Confirmed : confidentProjectionCount > 5 ? TrackMatchState.Candidate : TrackMatchState.Unknown;
@@ -704,12 +732,12 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         UpdatePrevious(raw);
     }
 
-    private void ObserveAutomaticTrackMatch(TelemetryFrame frame, bool initialStartCrossing)
+    private void ObserveAutomaticTrackMatch(TelemetryFrame frame, bool confirmedStartCrossing)
     {
         var raw = frame.Raw;
         UpdateAutomaticMatchGeometryPlausibility(raw.Position);
 
-        if (initialStartCrossing)
+        if (confirmedStartCrossing)
         {
             StartAutomaticTrackMatch(
                 frame,
@@ -740,49 +768,23 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             return;
         }
 
-        automaticMatchFrames.Add(frame);
-        if (automaticMatchPreviousPosition is Vector3F previous)
-        {
-            var dx = raw.Position.X - previous.X;
-            var dy = raw.Position.Y - previous.Y;
-            var dz = raw.Position.Z - previous.Z;
-            var movement = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
-            if (movement is > 0.05 and < 100) automaticMatchTravelMeters += movement;
-        }
-        automaticMatchPreviousPosition = raw.Position;
-
-        foreach (var candidate in automaticMatchCandidates.Values)
-            candidate.ObserveCoarse(raw.Position);
-        SelectFineMatchCandidates();
-        foreach (var candidate in automaticMatchCandidates.Values.Where(candidate => candidate.IsFineCandidate))
-            candidate.ObserveProjection(raw);
-        if (!automaticMatchRouteAcquired &&
-            automaticMatchCandidates.Values.Any(candidate => candidate.RouteAcquired))
-        {
-            automaticMatchRouteAcquired = true;
-            automaticMatchTravelMeters = 0;
-            automaticMatchPreviousPosition = raw.Position;
-            automaticMatchStartedAt = frame.ArrivalTime;
-            automaticMatchFrames.Clear();
-            automaticMatchFrames.Add(frame);
-        }
+        ObserveMatchGeometry(frame);
 
         var ranked = automaticMatchCandidates.Values
-            .Where(candidate => candidate.IsFineCandidate &&
-                                !candidate.IsEliminated &&
+            .Where(candidate => !candidate.IsEliminated &&
                                 candidate.ValidObservations >= 4)
-            .OrderBy(candidate => candidate.Quality)
+            .OrderBy(candidate => candidate.HasLostRoute)
+            .ThenBy(candidate => candidate.Quality)
             .ThenByDescending(candidate => candidate.ProgressMeters)
             .ToArray();
         var best = ranked.FirstOrDefault();
-        var second = best is null
-            ? null
-            : ranked.FirstOrDefault(candidate => candidate.Saved.Track.Id != best.Saved.Track.Id);
-        if (best is not null && second is not null && best.SharesStartWith(second))
+        var second = ranked.Length > 1 ? ranked[1] : null;
+        if (!automaticMatchHasSharedStart && best is not null && ranked.Skip(1).Any(best.SharesStartWith))
             automaticMatchHasSharedStart = true;
 
-        if (best is not null && IsAutomaticMatchConfident(best, second))
+        if (fineSweepComplete && best is not null && IsAutomaticMatchConfident(best, ranked))
         {
+            if (!ReferenceEquals(automaticMatchFrames[^1], frame)) automaticMatchFrames.Add(frame);
             LockAutomaticTrackMatch(best, second, frame.ArrivalTime);
             if (waitingForInitialStartLine)
             {
@@ -799,10 +801,14 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             return;
         }
 
-        var elapsed = frame.ArrivalTime - automaticMatchStartedAt;
+        var elapsed = TimeSpan.FromSeconds(automaticMatch.MovingSeconds);
         var travelLimit = AutomaticMatchTravelLimitMeters();
-        if (automaticMatchTravelMeters >= travelLimit ||
-            elapsed >= (automaticMatchHasSharedStart ? SharedStartMaximumDuration : AutomaticMatchMaximumDuration))
+        // A shared road can be longer than the search budget. Keep observing while there
+        // is route evidence, even when the identifying junction is late in the lap.
+        var awaitingRouteEvidence = best is { HasLostRoute: false } &&
+                                    (automaticMatchHasSharedStart || automaticMatchTravelMeters < best.RequiredProgressMeters);
+        if (fineSweepComplete && !awaitingRouteEvidence && (automaticMatchTravelMeters >= travelLimit ||
+            elapsed >= (automaticMatchHasSharedStart ? SharedStartMaximumDuration : AutomaticMatchMaximumDuration)))
         {
             automaticMatchRejected = true;
             automaticMatchStarted = false;
@@ -824,10 +830,73 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         PublishTrackMatchDiagnostics(frame.ArrivalTime, "精匹配中", ranked);
     }
 
+    private void ObserveMatchGeometry(TelemetryFrame frame)
+    {
+        var moved = automaticMatch.LastPosition != frame.Raw.Position;
+        if (moved)
+        {
+            foreach (var candidate in automaticMatchCandidates.Values)
+                candidate.ObserveCoarse(frame.Raw.Position);
+        }
+        if (moved || fineCandidateCursor > 0)
+        {
+            if (fineCandidateCursor == 0) fineSweepSample = frame.Raw;
+            SelectFineMatchCandidates();
+            foreach (var candidate in automaticMatchCandidates.Values.Where(candidate => candidate.IsFineCandidate))
+                candidate.ObserveProjection(fineSweepSample!);
+        }
+        if (!automaticMatchRouteAcquired && automaticMatchCandidates.Values.Any(candidate => candidate.RouteAcquired))
+        {
+            automaticMatchRouteAcquired = true;
+            automaticMatch.ClearObservation();
+        }
+        automaticMatch.Observe(frame);
+    }
+
+    private bool RestoreMatchBeforeRewind(TelemetryFrame frame, bool crossedBack)
+    {
+        if (!automaticMatchStarted) return false;
+        var confirmed = automaticMatchStartedAtConfirmedLine;
+        var acquired = automaticMatchRouteAcquired;
+        var retained = automaticMatchFrames.TakeWhile(sample => !crossedBack &&
+            sample.Raw.LapNumber == frame.Raw.LapNumber && sample.Raw.CurrentLap < frame.Raw.CurrentLap &&
+            sample.Raw.CurrentRaceTime < frame.Raw.CurrentRaceTime).ToArray();
+        if (retained.Length == 0)
+        {
+            if (!crossedBack && confirmed && automaticMatchFrames.FirstOrDefault() is { } start &&
+                start.Raw.LapNumber == frame.Raw.LapNumber && frame.Raw.CurrentLap <= .1f &&
+                Math.Abs(start.Raw.CurrentRaceTime - frame.Raw.CurrentRaceTime) <= .1f &&
+                DistanceMeters(start.Raw.Position, frame.Raw.Position) <= 5)
+            {
+                StartAutomaticTrackMatch(frame, false, true, "rewind-to-start");
+                DiscardUnmatchedCapture();
+                if (RecordUnmatchedTracks)
+                    unmatchedCapture = new(frame, sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), true);
+                return true;
+            }
+            ResetAutomaticMatchState();
+            return false;
+        }
+
+        StartAutomaticTrackMatch(retained[0], automaticMatchStartedMidLap, confirmed, "rewind");
+        if (acquired)
+        {
+            DiscardUnmatchedCapture();
+            if (RecordUnmatchedTracks)
+                unmatchedCapture = new(retained[0], sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), confirmed);
+        }
+        foreach (var sample in retained)
+        {
+            ObserveMatchGeometry(sample);
+            if (acquired) unmatchedCapture?.Observe(sample);
+        }
+        return acquired;
+    }
+
     private double AutomaticMatchTravelLimitMeters()
     {
         var shortestEligibleRoute = automaticMatchCandidates.Values
-            .Where(candidate => candidate.IsFineCandidate && !candidate.IsEliminated)
+            .Where(candidate => !candidate.IsEliminated)
             .Select(candidate => candidate.Saved.Track.LengthMeters)
             .DefaultIfEmpty(AutomaticMatchMaximumTravelMeters)
             .Min();
@@ -845,7 +914,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         bool startedAtConfirmedLine,
         string reason)
     {
-        automaticMatch.Begin(frame, allowMidRouteStart, startedAtConfirmedLine);
+        automaticMatch.Begin(allowMidRouteStart, startedAtConfirmedLine);
         automaticMatchCandidates.Clear();
         automaticMatchCoarseEliminated.Clear();
         var evaluated = compatibleTracks
@@ -860,7 +929,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         automaticMatchCoarseEligibleCount = eligible.Length;
         foreach (var candidate in eligible)
             automaticMatchCandidates[candidate.Saved.Track.Id] = candidate;
-        SelectFineMatchCandidates();
+        fineCandidateCursor = 0;
+        SelectFineMatchCandidates(preview: true);
         foreach (var candidate in evaluated.Where(candidate => !candidate.StartEligible))
         {
             automaticMatchCoarseEliminated.Add(candidate.ToDiagnostic(
@@ -878,28 +948,30 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             []);
     }
 
-    private void SelectFineMatchCandidates()
+    private void SelectFineMatchCandidates(bool preview = false)
     {
-        // FH6 Data Out has no TrackOrdinal. Keep all start-compatible routes in
-        // the cheap geometric stage, but spend continuous 3D projection work on
-        // only the best direction/curvature/start-distance candidates.
-        var selectedIds = automaticMatchCandidates.Values
-            .Where(candidate => !candidate.IsEliminated)
-            .OrderBy(candidate => candidate.CoarseQuality)
-            .ThenBy(candidate => candidate.Saved.Track.Name, StringComparer.Ordinal)
-            .Take(MaximumFineMatchCandidates)
-            .Select(candidate => candidate.Saved.Track.Id)
-            .ToHashSet();
-        foreach (var candidate in automaticMatchCandidates.Values)
-            candidate.IsFineCandidate = selectedIds.Contains(candidate.Saved.Track.Id);
+        // Freeze both the ordering and the sample for each sweep. Changing coarse ranks
+        // between batches must never skip a candidate or give it a different fork position.
+        if (fineCandidateCursor == 0)
+            fineSweepCandidates = automaticMatchCandidates.Values
+                .Where(candidate => !candidate.IsEliminated)
+                .OrderBy(candidate => candidate.CoarseQuality)
+                .ThenBy(candidate => candidate.Saved.Track.Name, StringComparer.Ordinal)
+                .ToArray();
+        foreach (var candidate in automaticMatchCandidates.Values) candidate.IsFineCandidate = false;
+        var end = Math.Min(fineCandidateCursor + MaximumFineMatchCandidates, fineSweepCandidates.Length);
+        for (var i = fineCandidateCursor; i < end; i++)
+            fineSweepCandidates[i].IsFineCandidate = !fineSweepCandidates[i].IsEliminated;
+        fineSweepComplete = end == fineSweepCandidates.Length;
+        if (!preview) fineCandidateCursor = fineSweepComplete ? 0 : end;
     }
 
     private static bool IsAutomaticMatchConfident(
         AutomaticMatchCandidate best,
-        AutomaticMatchCandidate? second)
+        AutomaticMatchCandidate[] ranked)
     {
         var tolerance = Math.Max(8, best.EffectiveToleranceMeters * 0.75);
-        if (best.ValidObservations < 10 ||
+        if (!best.LastProjectionValid || best.ValidObservations < 10 ||
             best.ValidRatio < 0.80 ||
             best.ProgressMeters < best.RequiredProgressMeters ||
             best.MeanDistanceMeters > tolerance)
@@ -907,16 +979,18 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             return false;
         }
 
-        if (second is null || second.ValidObservations < 4) return true;
-        var qualityMargin = second.Quality - best.Quality;
-        var progressLead = best.ProgressMeters - second.ProgressMeters;
         // Grid offsets bias cumulative distance and progress before both routes are acquired.
         // While both projections still share the same corridor, neither is identity evidence.
-        if (best.SharesStartWith(second))
+        for (var index = 1; index < ranked.Length; index++)
         {
-            return false;
+            var other = ranked[index];
+            if (best.SharesStartWith(other)) return false;
+            if (other.HasLostRoute) continue;
+            var qualityMargin = other.Quality - best.Quality;
+            var progressLead = best.ProgressMeters - other.ProgressMeters;
+            if (!(qualityMargin >= 6 || qualityMargin >= 3 && progressLead >= 40)) return false;
         }
-        return qualityMargin >= 6 || qualityMargin >= 3 && progressLead >= 40;
+        return true;
     }
 
     private void LockAutomaticTrackMatch(
@@ -947,7 +1021,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             projectionIndex = 0;
             confidentProjectionCount = 0;
             validProjectionSamples = 0;
-            invalidProjectionSamples = 0;
+            lifecycle.InvalidProjectionTimes.Clear();
             lastS = 0;
             lapArmed = false;
             waitingForInitialStartLine = true;
@@ -987,7 +1061,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         projectionIndex = 0;
         confidentProjectionCount = 0;
         validProjectionSamples = 0;
-        invalidProjectionSamples = 0;
+        lifecycle.InvalidProjectionTimes.Clear();
         lastS = 0;
         foreach (var frame in automaticMatchFrames)
         {
@@ -1004,7 +1078,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                         projection.ElevationErrorMeters <= 10;
             if (!valid)
             {
-                invalidProjectionSamples++;
+                lifecycle.InvalidProjectionTimes.Add(raw.CurrentLap);
                 continue;
             }
 
@@ -1109,7 +1183,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 .OrderBy(candidate => candidate.CoarseQuality)
                 .Select(candidate => candidate.ToDiagnostic(
                     "粗筛候补",
-                    "方向/曲率/起点距离排名未进入精匹配集合（当前最多 12 条）")))
+                    "本帧未进入精匹配集合，等待轮到该路线")))
             .Concat(automaticMatchCoarseEliminated)
             .Take(3)
             .ToArray();
@@ -1252,7 +1326,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         projectionIndex = 0;
         confidentProjectionCount = 0;
         validProjectionSamples = 0;
-        invalidProjectionSamples = 0;
+        lifecycle.InvalidProjectionTimes.Clear();
         lastS = 0;
         lapArmed = false;
         waitingForInitialStartLine = true;
@@ -1269,7 +1343,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             allowMidRouteStart: true,
             startedAtConfirmedLine: false,
             reason: "severe-deviation/all-layouts");
-        ObserveAutomaticTrackMatch(frame, initialStartCrossing: false);
+        ObserveAutomaticTrackMatch(frame, confirmedStartCrossing: false);
     }
 
     private void ResetSevereDeviationEvidence()
@@ -1365,14 +1439,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             var duration = EstimateSectorTime(index) ?? 0;
             times.Add(new LapSegment(index, duration, lapProjectionValid && duration > 0));
         }
-        var segmentTotal = times.Sum(segment => segment.TimeSeconds);
-        var timingCorrection = totalSeconds - segmentTotal;
-        if (times.Count > 0 && times.All(segment => segment.TimeSeconds > 0) &&
-            Math.Abs(timingCorrection) <= Math.Max(1, totalSeconds * 0.03) &&
-            times[^1].TimeSeconds + timingCorrection > 0)
-        {
-            times[^1] = times[^1] with { TimeSeconds = times[^1].TimeSeconds + timingCorrection };
-        }
+        AdjustFinalSectorTime(times, totalSeconds);
 
         var lapIsValid = lapProjectionValid && times.All(segment => segment.IsValid);
         var persistedSamples = DownsampleForStorage(currentSamples);
@@ -1397,6 +1464,45 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             $"sampled={sampledTotal:0.000}, current={frame.Raw.CurrentLap:0.000}, last={frame.Raw.LastLap:0.000}, race={frame.Raw.CurrentRaceTime:0.000}, " +
             $"valid={lap.IsValid}, storedSamples={lap.Samples.Count}, liveSamples={currentSamples.Count}, reason={lap.InvalidReason ?? "none"}.");
         return lap;
+    }
+
+    private static void AdjustFinalSectorTime(IList<LapSegment> segments, double total)
+    {
+        var correction = total - segments.Sum(segment => segment.TimeSeconds);
+        if (segments.Count > 0 && segments.All(segment => segment.TimeSeconds > 0) &&
+            Math.Abs(correction) <= Math.Max(1, total * .03) && segments[^1].TimeSeconds + correction > 0)
+            segments[^1] = segments[^1] with { TimeSeconds = segments[^1].TimeSeconds + correction };
+    }
+
+    private void ObserveDelayedLapResult(TelemetryFrame frame, bool changed, bool rewound)
+    {
+        if (lifecycle.AwaitingOfficialResult is not { } pending) return;
+        var raw = frame.Raw;
+        if (rewound || (!lifecycle.AwaitingCircuitClockReset && raw.CurrentLap > 2) || pending.SessionId != sessionId)
+        {
+            lifecycle.AwaitingOfficialResult = null;
+            return;
+        }
+        if (!changed) return;
+        lifecycle.AwaitingOfficialResult = null;
+        if (Math.Abs(raw.LastLap - pending.TotalSeconds) > Math.Max(2, pending.TotalSeconds * .05)) return;
+        lastLapValueAtLapStart = raw.LastLap;
+        if (Math.Abs(raw.LastLap - pending.TotalSeconds) <= .00001) return;
+        var segments = pending.Segments.ToArray();
+        AdjustFinalSectorTime(segments, raw.LastLap);
+        var corrected = pending with { TotalSeconds = raw.LastLap, Segments = segments };
+        lock (lapGate)
+        {
+            if (!visibleLaps.Any(lap => lap.Id == pending.Id)) return;
+            RegisterVisibleLap(corrected);
+            if (deltaReferenceSelected && track is not null && deltaTrackId == track.Id && deltaVehicle is { } vehicle)
+                deltaReference = LapDeltaAnalysis.SelectReference(track, sectors.Count, visibleLaps, vehicle, activeDeltaComparison);
+        }
+        QueuePersistence(default(LapPersistenceCommand) with { TimingCorrection = corrected });
+        if (deltaCurveId == corrected.Id) deltaCurveId = null;
+        heldComparisons = BuildCompletedComparisons(corrected);
+        if (heldCumulativeHistoricalDeltaSeconds is { } delta)
+            heldCumulativeHistoricalDeltaSeconds = delta + raw.LastLap - pending.TotalSeconds;
     }
 
     public void SelectTrack(Guid trackId)
@@ -1460,7 +1566,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         projectionIndex = 0;
         confidentProjectionCount = 0;
         validProjectionSamples = 0;
-        invalidProjectionSamples = 0;
+        lifecycle.InvalidProjectionTimes.Clear();
         lastS = 0;
         lapArmed = false;
         waitingForInitialStartLine = true;
@@ -1652,7 +1758,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         projectionIndex = 0;
         confidentProjectionCount = 0;
         validProjectionSamples = 0;
-        invalidProjectionSamples = 0;
+        lifecycle.InvalidProjectionTimes.Clear();
         heldComparisons = null;
         ClearCumulativeHistoricalDeltaDisplay();
         currentLapInvalidated = false;
@@ -1681,7 +1787,50 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
 
     public void RenameCurrentTrack(Guid trackId, string name)
     {
-        if (track?.Id == trackId) track = track with { Name = name };
+        lock (recordedRouteManagementGate)
+        {
+            RefreshTrackMetadata();
+            if (track?.Id == trackId) track = track with { Name = name.Trim() };
+        }
+    }
+
+    public void DeleteCustomTrack(Guid trackId)
+    {
+        lock (recordedRouteManagementGate)
+        {
+            // Drain earlier writes before deleting their parent row.
+            persistence.FlushAsync().GetAwaiter().GetResult();
+            store.DeleteTrack(trackId);
+            RefreshTrackMetadata();
+        }
+    }
+
+    private void RefreshTrackMetadata()
+    {
+        var version = store.TrackMetadataVersion;
+        if (trackMetadataVersion == version) return;
+        var names = store.ListTracks(expectedTrackSource).ToDictionary(item => item.Id, item => item.Name);
+        foreach (var saved in compatibleTracks)
+        {
+            if (names.TryGetValue(saved.Track.Id, out var name)) saved.Rename(name);
+            else automaticMatchCandidates.Remove(saved.Track.Id);
+        }
+        compatibleTracks.RemoveAll(saved => !names.ContainsKey(saved.Track.Id));
+        foreach (var (id, saved) in recordedReferences)
+        {
+            if (!names.TryGetValue(id, out var name)) recordedReferences.TryRemove(id, out _);
+            else if (saved.Track.Name != name) recordedReferences[id] = (saved.Track with { Name = name }, saved.Sectors);
+        }
+        if (track is not null)
+        {
+            if (names.TryGetValue(track.Id, out var name)) track = track with { Name = name };
+            else
+            {
+                DiscardUnmatchedCapture();
+                ClearTrackSelection();
+            }
+        }
+        trackMetadataVersion = version;
     }
 
     private void PublishWaitingForCompetition(TelemetryFrame? frame = null)
@@ -1841,12 +1990,16 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             ContinuousDeltaEnabled = DeltaOptions.Continuous,
             ContinuousDeltaSeconds = ContinuousDelta(frame, validProjection),
             DeltaReferenceLapId = deltaReference?.Id,
-            ActiveDeltaComparison = activeDeltaComparison
+            ActiveDeltaComparison = activeDeltaComparison,
+            CurrentSectorProgress = LapHudDisplayTiming.SectorProgress(sectors, currentSector, lastS, showingPreviousLap)
         });
     }
 
     private void ResetCompetitionSession()
     {
+        finishedTrackEvidence = null;
+        lastCircuitCrossing = null;
+        ClearBetweenRaces();
         deltaReferenceSelected = false;
         deltaReference = null; deltaTrackId = null; deltaCurve = null; deltaCurveId = null;
         deltaPreviousTime = null; deltaPreviousProgress = null; deltaDiscontinuous = false;
@@ -1936,7 +2089,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         return length;
     }
 
-    private bool IsPendingRouteCompleteAtFinish(Vector3F position, float currentLapTime, bool officialCompletionSignal)
+    private bool IsPendingRouteCompleteAtFinish(Vector3F position, float currentLapTime, bool officialCompletionSignal, float officialSeconds = 0)
     {
         if (track is null || !lapArmed || sectors.Count == 0 || currentSamples.Count < 20) return false;
         if (!officialCompletionSignal && lastRewindLapTime is float rewindTime && currentLapTime < rewindTime + 1)
@@ -1951,10 +2104,22 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         if (currentSamples.Max(sample => sample.S) < track.LengthMeters - endTolerance) return false;
 
         var finish = track.LayoutKind == TrackLayoutKind.PointToPoint ? track.Points[^1] : track.Points[0];
-        var dx = finish.X - position.X;
-        var dy = finish.Y - position.Y;
-        var dz = finish.Z - position.Z;
-        if (dx * dx + dy * dy + dz * dz > endTolerance * endTolerance) return false;
+        bool IsAtFinish(double x, double y, double z)
+        {
+            var dx = finish.X - x;
+            var dy = finish.Y - y;
+            var dz = finish.Z - z;
+            return dx * dx + dy * dy + dz * dz <= endTolerance * endTolerance;
+        }
+        if (!IsAtFinish(position.X, position.Y, position.Z))
+        {
+            // A sprint result can arrive after the car has coasted beyond the recorded line.
+            // Require an actual sample at the finish at the time reported by the game.
+            if (!officialCompletionSignal || track.LayoutKind != TrackLayoutKind.PointToPoint ||
+                !currentSamples.Any(sample => sample.S >= track.LengthMeters - endTolerance &&
+                    Math.Abs(sample.ElapsedSeconds - officialSeconds) <= 1 &&
+                    IsAtFinish(sample.X, sample.Y, sample.Z))) return false;
+        }
 
         return Enumerable.Range(0, sectors.Count).All(index => EstimateSectorTime(index) is > 0);
     }
@@ -1987,10 +2152,24 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             };
         }
 
+        LapSummary? previousSessionLap = null;
+        lock (lapGate)
+        {
+            foreach (var candidate in visibleLaps)
+                if (candidate.SessionId == sessionId &&
+                    (previousSessionLap is null || candidate.StartedAt > previousSessionLap.StartedAt))
+                    previousSessionLap = candidate;
+        }
         state = state with
         {
             CompetitionSessionId = sessionId,
             CurrentLapSeconds = Math.Max(0, lastCompetitionFrame?.Raw.CurrentLap ?? state.CurrentLapSeconds),
+            CurrentLapNumber = lastCompetitionFrame is { } timingFrame ? timingFrame.Raw.LapNumber + 1 : null,
+            HasLapTime = state.Phase != TrackLearningPhase.WaitingForStartLine,
+            PreviousLapSeconds = previousSessionLap?.TotalSeconds,
+            PreviousLapValid = previousSessionLap?.IsValid ?? true,
+            ReferenceLapSeconds = deltaReference?.TotalSeconds,
+            IsCurrentLapInvalidated = currentLapInvalidated,
             IsPointToPoint = automaticMatchLocked && track?.LayoutKind == TrackLayoutKind.PointToPoint,
             MatchRejectionEligible = matchRejectionEligible
         };
@@ -2022,6 +2201,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         ResetAutomaticMatchState();
         ClearRecentCompetition();
         lifecycle.BeginCompetition(raw, track is null);
+        BeginCompetitionEvidence(frame);
         captureArmed = false;
         captureStartConfirmed = false;
         captureEligibleForPointToPointFinish = track is null &&
@@ -2036,6 +2216,9 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
 
     private void ResetAutomaticMatchState()
     {
+        fineCandidateCursor = 0;
+        fineSweepCandidates = [];
+        fineSweepSample = null;
         automaticMatch.Reset();
         automaticMatchCandidates.Clear();
         automaticMatchCoarseEliminated.Clear();
@@ -2050,39 +2233,46 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         ResetSevereDeviationEvidence();
     }
 
-    private bool ShouldBeginNewCompetitionSession(Fh6RawTelemetry raw)
+    private bool ShouldBeginNewCompetitionSession(TelemetryFrame frame)
     {
+        var raw = frame.Raw;
         var raceClockRestarted = previousCurrentRaceTime is > 15 &&
                                  raw.CurrentRaceTime + 5 < previousCurrentRaceTime.Value;
         var returnedToOpeningLap = raw.LapNumber <= 1 && raw.CurrentLap <= 5 && raw.CurrentRaceTime <= 15;
         var previousResultsCleared = raw.LastLap <= 0 && raw.BestLap <= 0;
-        if (!raceClockRestarted || !returnedToOpeningLap || !previousResultsCleared) return false;
+        if (!raceClockRestarted || !returnedToOpeningLap || !previousResultsCleared ||
+            lastCompetitionFrame is not { } previous) return false;
 
         // A wrong or unidentified route cannot supply finish evidence. A low-speed opening
         // at another known grid can: require relocation from both the last active position
         // and this session's opening, so rewinding to our own grid does not reset the session.
-        var movedToDifferentGrid = raw.CurrentRaceTime is >= 0 and <= 1 &&
-                                   raw.CurrentLap is >= 0 and <= 1 && raw.Speed is >= 0 and <= 5 &&
-                                   lifecycle.OpeningPosition is { } opening &&
-                                   lastCompetitionFrame is { } previous &&
-                                   DistanceMeters(opening, raw.Position) > 250 &&
-                                   DistanceMeters(previous.Raw.Position, raw.Position) > 250 &&
-                                   compatibleTracks.Any(candidate => candidate.IsOnStartingGrid(raw.Position));
-        if (movedToDifferentGrid) return true;
-        if (!competitionSignalSuspended) return false;
-        bool currentSessionHasSavedLap;
-        lock (lapGate) currentSessionHasSavedLap = visibleLaps.Any(lap => lap.SessionId == sessionId);
-        var hasCompletePendingLap = lastCompetitionFrame is { } pendingFrame &&
-                                    IsPendingRouteCompleteAtFinish(
-                                        pendingFrame.Raw.Position,
-                                        pendingFrame.Raw.CurrentLap,
-                                        false);
+        var launching = raw.CurrentRaceTime is >= 0 and <= 1 && raw.CurrentLap is >= 0 and <= 1 && raw.Speed is >= 0 and <= 5;
+        var slowGridStart = launching && compatibleTracks.Any(candidate => candidate.IsOnStartingGrid(raw.Position));
+        if (slowGridStart && lifecycle.OpeningPosition is { } opening &&
+            DistanceMeters(opening, raw.Position) > 250 && DistanceMeters(previous.Raw.Position, raw.Position) > 250)
+            return true;
+        var interrupted = competitionSignalSuspended || frame.ArrivalTime - previous.ArrivalTime >= TimeSpan.FromSeconds(2);
+        if (!interrupted)
+        {
+            if (!slowGridStart || track is null || trackSpatialIndex is null) return false;
+            var oldRoute = trackSpatialIndex.ProjectNearest(raw.Position.X, raw.Position.Y, raw.Position.Z, track.MatchingToleranceMeters);
+            if (IsProjectionValid(track, oldRoute)) return false;
+        }
 
-        // FH6 Data Out has no event/session identifier. Requiring all four signals avoids
-        // treating a menu frame or an ordinary rewind as a new competition. A geometrically
-        // complete pending lap is also session evidence: point-to-point events may reset
-        // directly into a restart without ever publishing LastLap.
-        return currentSessionHasSavedLap || hasCompletePendingLap;
+        // A lap saved earlier in this session does not establish that the player just
+        // finished. Rewinding through a menu can clear LastLap and both clocks as well.
+        var terminalResult = !lapArmed && previous.Raw.LastLap > 0;
+        var justCrossed = previous.Raw.LastLap > 0 && previous.Raw.CurrentLap <= 1 &&
+                          previous.ArrivalTime - lastCrossingAt <= TimeSpan.FromSeconds(1);
+        if (terminalResult || justCrossed && launching)
+        {
+            lock (lapGate)
+            {
+                if (visibleLaps.Any(lap => lap.SessionId == sessionId)) return true;
+            }
+        }
+        return (competitionSignalSuspended || slowGridStart) &&
+               IsPendingRouteCompleteAtFinish(previous.Raw.Position, previous.Raw.CurrentLap, false);
     }
 
     private static double DistanceMeters(Vector3F first, Vector3F second)
@@ -2301,9 +2491,9 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         var stayedInLap = previousLapNumber == frame.Raw.LapNumber;
         if (stayedInLap)
         {
-            currentSamples.RemoveAll(sample => sample.ElapsedSeconds > frame.Raw.CurrentLap + 0.05);
+            currentSamples.RemoveAll(sample => sample.ElapsedSeconds >= frame.Raw.CurrentLap);
             validProjectionSamples = currentSamples.Count;
-            invalidProjectionSamples = 0;
+            lifecycle.InvalidProjectionTimes.RemoveAll(time => time >= frame.Raw.CurrentLap);
             lastRewindLapTime = frame.Raw.CurrentLap;
         }
         else
@@ -2436,7 +2626,11 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 includedSegmentIndices: StartSegmentIndices(track));
         }
 
-        public TrackTemplate Track { get; }
+        public TrackTemplate Track { get; private set; }
+        public void Rename(string name)
+        {
+            if (Track.Name != name) Track = Track with { Name = name };
+        }
         public IReadOnlyList<SectorDefinition> Sectors { get; }
         public IReadOnlyList<TrackPoint> MatchingRoute { get; }
         public TrackSpatialIndex RouteSpatialIndex { get; }
@@ -2515,6 +2709,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         private Vector3F lastObservedPosition;
         private Vector3F lastFeaturePosition;
         private double observedTravelMeters;
+        private double lastValidTravelMeters;
         private double observedSignedTurn;
         private double observedAbsoluteTurn;
         private double? previousObservedHeading;
@@ -2563,6 +2758,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         public bool IsEliminated => !StartEligible || EliminationReason is not null;
         public bool IsFineCandidate { get; set; }
         public bool RouteAcquired => routeAcquired;
+        public bool LastProjectionValid { get; private set; }
+        public bool HasLostRoute => observedTravelMeters - lastValidTravelMeters >= Math.Max(80, EffectiveToleranceMeters * 2);
         public string? EliminationReason { get; private set; }
         public double StartDistanceMeters { get; }
         public int Observations { get; private set; }
@@ -2607,6 +2804,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                     searchAhead: 96)
                 : Saved.InitialProjection(raw.Position, allowMidRouteStart);
             var valid = IsFineProjectionValid(projection);
+            LastProjectionValid = valid;
             if (!routeAcquired)
             {
                 if (!valid) return;
@@ -2621,6 +2819,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 return;
             }
 
+            lastValidTravelMeters = observedTravelMeters;
             ProjectionIndex = projection.SegmentIndex;
             ProgressMeters = Math.Max(ProgressMeters, projection.S - initialS);
             ValidObservations++;

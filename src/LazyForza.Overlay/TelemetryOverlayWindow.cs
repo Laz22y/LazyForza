@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using System.IO;
 using LazyForza.Domain;
 using LazyForza.Modules.Abstractions;
@@ -17,17 +18,28 @@ namespace LazyForza.Overlay;
 internal sealed class TelemetryOverlayWindow : Window
 {
     private const int GwlExStyle = -20;
+    private const long WsExTopmost = 0x00000008L;
     private const int WmMouseActivate = 0x0021;
+    private const int WmWindowPosChanged = 0x0047;
+    private const int WmDisplayChange = 0x007E;
     private const int WmNcHitTest = 0x0084;
+    private const int WmDpiChanged = 0x02E0;
     private const int MaNoActivate = 3;
     private const int HtTransparent = -1;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpNoOwnerZOrder = 0x0200;
+    private static readonly IntPtr HwndTopmost = new(-1);
     private readonly Canvas surfaceHost;
     private readonly HudSurface dashboardSurface;
     private readonly HudSurface lapSurface;
+    private readonly HudSurface formulaLapSurface;
     private readonly HudSurface driftSurface;
     private readonly HudSurface estateRaceSurface;
     private OverlayLayout layout;
     private HwndSource? source;
+    private bool topmostCheckPending;
 
     public TelemetryOverlayWindow(Func<IReadOnlyList<IHudContribution>> getContributions, OverlayLayout initialLayout)
     {
@@ -52,6 +64,7 @@ internal sealed class TelemetryOverlayWindow : Window
             getContributions,
             () => layout,
             HudSurfaceKind.Lap);
+        formulaLapSurface = new HudSurface(getContributions, () => layout, HudSurfaceKind.FormulaLap);
         driftSurface = new HudSurface(
             getContributions,
             () => layout,
@@ -62,11 +75,16 @@ internal sealed class TelemetryOverlayWindow : Window
             HudSurfaceKind.EstateRace);
         surfaceHost.Children.Add(dashboardSurface);
         surfaceHost.Children.Add(lapSurface);
+        surfaceHost.Children.Add(formulaLapSurface);
         surfaceHost.Children.Add(driftSurface);
         surfaceHost.Children.Add(estateRaceSurface);
         Content = surfaceHost;
         ApplyLayout(initialLayout);
         SourceInitialized += OnSourceInitialized;
+        IsVisibleChanged += (_, args) =>
+        {
+            if (args.NewValue is true) QueueTopmostCheck();
+        };
     }
 
     public void ApplyLayout(OverlayLayout newLayout)
@@ -86,6 +104,7 @@ internal sealed class TelemetryOverlayWindow : Window
         var union = OverlayLayoutGeometry.UnionBounds(layout);
         var dashboard = OverlayLayoutGeometry.Bounds(layout, OverlayHudKind.Dashboard);
         var lap = OverlayLayoutGeometry.Bounds(layout, OverlayHudKind.Lap);
+        var formulaLap = OverlayLayoutGeometry.Bounds(layout, OverlayHudKind.FormulaLap);
         var drift = OverlayLayoutGeometry.Bounds(layout, OverlayHudKind.Drift);
         var estateRace = OverlayLayoutGeometry.Bounds(layout, OverlayHudKind.EstateRace);
         Left = union.Left;
@@ -94,6 +113,9 @@ internal sealed class TelemetryOverlayWindow : Window
         Height = union.Height;
         PositionSurface(dashboardSurface, dashboard, union);
         PositionSurface(lapSurface, lap, union);
+        PositionSurface(formulaLapSurface, formulaLap, union);
+        lapSurface.Visibility = OverlayLayoutGeometry.IsEnabled(layout, OverlayHudKind.Lap) ? Visibility.Visible : Visibility.Collapsed;
+        formulaLapSurface.Visibility = OverlayLayoutGeometry.IsEnabled(layout, OverlayHudKind.FormulaLap) ? Visibility.Visible : Visibility.Collapsed;
         PositionSurface(driftSurface, drift, union);
         PositionSurface(estateRaceSurface, estateRace, union);
         // The same visual is presented live and captured for previews.
@@ -108,6 +130,7 @@ internal sealed class TelemetryOverlayWindow : Window
     {
         dashboardSurface.InvalidateVisual();
         lapSurface.InvalidateVisual();
+        formulaLapSurface.InvalidateVisual();
         driftSurface.InvalidateVisual();
         estateRaceSurface.InvalidateVisual();
     }
@@ -197,28 +220,61 @@ internal sealed class TelemetryOverlayWindow : Window
             return new IntPtr(HtTransparent);
         }
 
+        if (message is WmDisplayChange or WmDpiChanged ||
+            (message == WmWindowPosChanged && !IsNativeTopmost(hwnd)))
+            QueueTopmostCheck();
+
         return IntPtr.Zero;
     }
 
     private void UpdateNativeStyles()
     {
-        if (source is null) return;
-        var current = GetWindowLongPtr(source.Handle, GwlExStyle).ToInt64();
+        if (source is not { IsDisposed: false } native) return;
+        var current = GetWindowLongPtr(native.Handle, GwlExStyle).ToInt64();
         var updated = OverlayNativeStyles.Apply(current);
-        _ = SetWindowLongPtr(source.Handle, GwlExStyle, new IntPtr(updated));
+        if (updated != current)
+            _ = SetWindowLongPtr(native.Handle, GwlExStyle, new IntPtr(updated));
+        RestoreNativeTopmost();
     }
+
+    private void QueueTopmostCheck()
+    {
+        if (topmostCheckPending || !IsVisible || Dispatcher.HasShutdownStarted) return;
+        topmostCheckPending = true;
+        // Apply after WPF and Windows finish the current show or placement message.
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            topmostCheckPending = false;
+            RestoreNativeTopmost();
+        }, DispatcherPriority.Background);
+    }
+
+    private void RestoreNativeTopmost()
+    {
+        // A native z-order change can clear WS_EX_TOPMOST while Window.Topmost stays true.
+        if (!IsVisible || source is not { IsDisposed: false } native || IsNativeTopmost(native.Handle)) return;
+        _ = SetWindowPos(native.Handle, HwndTopmost, 0, 0, 0, 0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder);
+    }
+
+    private static bool IsNativeTopmost(IntPtr hwnd) =>
+        (GetWindowLongPtr(hwnd, GwlExStyle).ToInt64() & WsExTopmost) != 0;
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr newLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
 }
 
 internal enum HudSurfaceKind
 {
     Dashboard,
     Lap,
+    FormulaLap,
     Drift,
     EstateRace
 }
@@ -412,7 +468,7 @@ internal sealed partial class HudSurface : FrameworkElement
         limiter = new FrameRateLimiter(kind switch
         {
             HudSurfaceKind.EstateRace => 10,
-            HudSurfaceKind.Lap or HudSurfaceKind.Drift => 30,
+            HudSurfaceKind.Lap or HudSurfaceKind.FormulaLap or HudSurfaceKind.Drift => 30,
             _ => 60
         });
         this.layoutPreview = layoutPreview;
@@ -461,12 +517,12 @@ internal sealed partial class HudSurface : FrameworkElement
         // time and can restart transient animations while the user is dragging.
         // WPF still renders the first frame, and editor changes explicitly
         // invalidate the affected preview surface.
-        if (layoutPreview) return;
+        if (layoutPreview || !IsVisible) return;
 
         var nowSeconds = clock.Elapsed.TotalSeconds;
         var reduceMotion = getLayout().ReduceMotion;
         var activeLimiter = !reduceMotion &&
-                            (nowSeconds < smoothAnimationUntilSeconds || lapFadeAnimation)
+                            (nowSeconds < smoothAnimationUntilSeconds || lapFadeAnimation || formulaLapAnimation)
             ? transitionLimiter
             : !reduceMotion && (estateRaceContinuousAnimation || lapFadeAnimation)
                 ? animatedLimiter
@@ -490,8 +546,10 @@ internal sealed partial class HudSurface : FrameworkElement
             return;
         }
 
-        if (kind == HudSurfaceKind.Lap)
+        if (kind is HudSurfaceKind.Lap or HudSurfaceKind.FormulaLap)
         {
+            var hudKind = kind == HudSurfaceKind.FormulaLap ? OverlayHudKind.FormulaLap : OverlayHudKind.Lap;
+            if (!OverlayLayoutGeometry.IsEnabled(layout, hudKind)) return;
             RenderLap(
                 drawingContext,
                 LastSnapshot<Modules.Dashboard.DashboardHudState>(contributions),
@@ -585,9 +643,10 @@ internal sealed partial class HudSurface : FrameworkElement
     {
         if (layoutPreview)
         {
-            lap = OverlayLayoutPreviewState.Lap(lap, now);
-            DrawCumulativeLapDelta(drawingContext, lap);
-            DrawLapArc(drawingContext, lap);
+            lap = kind == HudSurfaceKind.FormulaLap
+                ? lap ?? OverlayLayoutPreviewState.Lap(null, now)
+                : OverlayLayoutPreviewState.Lap(lap, now);
+            DrawLapSkin(drawingContext, lap, estateRace, layout);
             return;
         }
 
@@ -600,7 +659,7 @@ internal sealed partial class HudSurface : FrameworkElement
         lapFadeAnimation = lapVisual.Opacity > 0.001 && lapVisual.Opacity < 0.999;
         if (lapVisible && lapVisual.Opacity > 0.001)
         {
-            var followsDashboard = layout.LapHudAttachedToDashboard &&
+            var followsDashboard = (kind == HudSurfaceKind.FormulaLap ? layout.FormulaLapHudAttachedToDashboard == true : layout.LapHudAttachedToDashboard) &&
                                    OverlayVisibilityPolicy.ShouldShowDashboard(
                                        dashboard,
                                        now,
@@ -617,8 +676,7 @@ internal sealed partial class HudSurface : FrameworkElement
                     dashboardVisual.VerticalOffset * ActualHeight * 0.024));
             }
             drawingContext.PushOpacity(lapVisual.Opacity);
-            DrawCumulativeLapDelta(drawingContext, lap!);
-            DrawLapArc(drawingContext, lap!);
+            DrawLapSkin(drawingContext, lap!, estateRace, layout);
             drawingContext.Pop();
             if (followsDashboard) drawingContext.Pop();
         }
@@ -629,6 +687,11 @@ internal sealed partial class HudSurface : FrameworkElement
         Modules.Dashboard.DashboardHudState state,
         OverlayLayout layout)
     {
+        if (TelemetryHudThemeIds.IsFormula(layout.DashboardThemeId))
+        {
+            DrawFormulaDashboard(dc, state, layout);
+            return;
+        }
         var width = ActualWidth;
         var height = ActualHeight;
         if (width <= 0 || height <= 0) return;
@@ -2028,7 +2091,11 @@ public static class OverlayLayoutPreviewState
                 true)
             {
                 CurrentLapSeconds = 79.375,
-                CumulativeHistoricalDeltaSeconds = -0.184
+                CumulativeHistoricalDeltaSeconds = -0.184,
+                CurrentLapNumber = 3,
+                CurrentSectorProgress = .45,
+                ReferenceLapSeconds = 81.425,
+                PreviousLapSeconds = 82.178
             };
         }
 

@@ -40,6 +40,8 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
     public const int MaxEstateStrategySamples = 512;
     private readonly WinSqliteDatabase database;
     private bool disposed;
+    private int trackMetadataVersion;
+    public int TrackMetadataVersion => Volatile.Read(ref trackMetadataVersion);
 
     public LazyForzaStore(string databasePath)
     {
@@ -352,6 +354,15 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
     public void SaveLap(LapRecord lap)
     {
         lock (lapLibraryGate) SaveLapCore(lap);
+    }
+
+    public void UpdateLapTiming(Guid lapId, double seconds, LapSegment? finalSector)
+    {
+        var id = Quote(lapId.ToString());
+        var updates = new List<string> { $"UPDATE Laps SET TotalSeconds={N(seconds)} WHERE Id={id};" };
+        if (finalSector is not null)
+            updates.Add($"UPDATE LapSegments SET TimeSeconds={N(finalSector.TimeSeconds)} WHERE LapId={id} AND SectorIndex={finalSector.Index};");
+        lock (lapLibraryGate) database.ExecuteTransaction(updates);
     }
 
     private void SaveLapCore(LapRecord lap)
@@ -691,6 +702,7 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         EnsureTrackIsMutable(trackId);
         database.Execute($"UPDATE TrackTemplates SET Name={Quote(name.Trim())} WHERE Id={Quote(trackId.ToString())};");
+        Interlocked.Increment(ref trackMetadataVersion);
     }
 
     public void UpdateTrackSource(Guid trackId, string source)
@@ -708,6 +720,7 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
         database.Execute("BEGIN IMMEDIATE;\n" +
             $"DELETE FROM Laps WHERE TrackId={id};\n" +
             $"DELETE FROM TrackTemplates WHERE Id={id};\nCOMMIT;");
+        Interlocked.Increment(ref trackMetadataVersion);
     }
 
     public void Dispose()

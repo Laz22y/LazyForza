@@ -430,6 +430,9 @@ internal sealed class OverlayLayoutEditorWindow : Window
     private readonly Canvas canvas;
     private readonly EditorHud dashboardHud;
     private readonly EditorHud lapHud;
+    private readonly EditorHud formulaLapHud;
+    private readonly EditorHud seasonalFinishHud;
+    private readonly ToggleButton seasonalFinishSelection;
     private readonly EditorHud driftHud;
     private readonly EditorHud estateRaceHud;
     private readonly Line verticalGuide;
@@ -438,10 +441,13 @@ internal sealed class OverlayLayoutEditorWindow : Window
     private readonly TextBlock metricsText;
     private readonly ToggleButton dashboardSelection;
     private readonly ToggleButton lapSelection;
+    private readonly ToggleButton formulaLapSelection;
+    private readonly Button attachLapButton;
     private readonly ToggleButton driftSelection;
     private readonly ToggleButton estateRaceSelection;
     private readonly ToggleButton dashboardPreviewVisibility;
     private readonly ToggleButton lapPreviewVisibility;
+    private readonly ToggleButton formulaLapPreviewVisibility;
     private readonly ToggleButton driftPreviewVisibility;
     private readonly ToggleButton estateRacePreviewVisibility;
     private readonly Border dashboardWidgetPanel;
@@ -467,9 +473,14 @@ internal sealed class OverlayLayoutEditorWindow : Window
     private bool draggingEstateRaceWidget;
     private bool dashboardPreviewVisible = true;
     private bool lapPreviewVisible = true;
+    private bool formulaLapPreviewVisible;
     private bool driftPreviewVisible = true;
     private bool estateRacePreviewVisible = true;
     private bool lapAttached;
+    private bool formulaLapAttached;
+    private bool formulaLayoutEdited;
+    private bool seasonalLayoutEdited;
+    private bool seasonalPreviewVisible;
     private Point dragOrigin;
     private Point widgetDragOrigin;
     private double dragStartLeft;
@@ -495,12 +506,15 @@ internal sealed class OverlayLayoutEditorWindow : Window
         original = OverlayLayoutGeometry.Normalize(
             layout with { ClickThrough = true, IsLocked = true });
         dashboardWidgets = DashboardWidgetLayoutSettings.Normalize(
-            original.DashboardWidgets);
+            original.DashboardWidgets, original.DashboardThemeId);
         estateRaceWidgets = EstateRaceHudLayoutSettings.Normalize(
             original.EstateRaceWidgets);
         selectedDashboardWidget = DashboardWidgetKind.SpeedGear;
         selectedEstateRaceWidget = EstateRaceHudWidgetKind.Leaderboard;
         lapAttached = original.LapHudAttachedToDashboard;
+        formulaLapAttached = original.FormulaLapHudAttachedToDashboard == true;
+        lapPreviewVisible = OverlayLayoutGeometry.IsEnabled(original, OverlayHudKind.Lap);
+        formulaLapPreviewVisible = OverlayLayoutGeometry.IsEnabled(original, OverlayHudKind.FormulaLap);
         Title = "设置 Overlay 布局";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -536,6 +550,9 @@ internal sealed class OverlayLayoutEditorWindow : Window
             EditorHudKind.Lap,
             getContributions,
             HudSurfaceKind.Lap);
+        formulaLapHud = CreateHud(EditorHudKind.FormulaLap, getContributions, HudSurfaceKind.FormulaLap);
+        seasonalFinishHud = CreateHud(EditorHudKind.SeasonalFinish, getContributions, HudSurfaceKind.FormulaLap);
+        seasonalPreviewVisible = original.SeasonalFinishHud?.Enabled == true;
         driftHud = CreateHud(
             EditorHudKind.Drift,
             getContributions,
@@ -551,6 +568,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
         canvas.Children.Add(previewHost);
         previewHost.Children.Add(dashboardHud.Frame);
         previewHost.Children.Add(lapHud.Frame);
+        previewHost.Children.Add(formulaLapHud.Frame);
+        previewHost.Children.Add(seasonalFinishHud.Frame);
         previewHost.Children.Add(driftHud.Frame);
         previewHost.Children.Add(estateRaceHud.Frame);
 
@@ -615,6 +634,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
             VerticalAlignment = VerticalAlignment.Top
         };
         var headerGrid = new Grid();
+        headerGrid.RowDefinitions.Add(new RowDefinition());
+        headerGrid.RowDefinitions.Add(new RowDefinition());
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -629,16 +650,18 @@ internal sealed class OverlayLayoutEditorWindow : Window
         });
         heading.Children.Add(new TextBlock
         {
-            Text = "选择 HUD 后拖动或中心缩放；地产赛事部件使用独立全屏画布。编辑面板挡住内容时按 F2 收起。Esc 取消，Ctrl+S 保存。",
+            Text = "拖动位置，拖柄或滚轮缩放。F2 收起面板，Esc 取消，Ctrl+S 保存。",
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = Math.Max(300, Width - 420),
             Margin = new Thickness(0, 3, 0, 0),
             FontSize = 11,
             Foreground = new SolidColorBrush(Color.FromRgb(179, 192, 201))
         });
         headerGrid.Children.Add(heading);
 
-        var selectionPanel = new StackPanel
+        var selectionPanel = new WrapPanel
         {
-            Orientation = Orientation.Horizontal,
+            MaxWidth = Math.Max(400, Width - 96), Margin = new Thickness(0, 10, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         dashboardSelection = new ToggleButton
@@ -651,13 +674,28 @@ internal sealed class OverlayLayoutEditorWindow : Window
         selectionPanel.Children.Add(dashboardSelection);
         lapSelection = new ToggleButton
         {
-            Content = "圈速 HUD",
+            Content = "经典圈速 HUD",
             Padding = new Thickness(11, 6, 11, 6),
             Margin = new Thickness(7, 0, 0, 0),
             MinWidth = 82
         };
         lapSelection.Click += (_, _) => SelectHud(lapHud);
         selectionPanel.Children.Add(lapSelection);
+        formulaLapSelection = new ToggleButton { Content = "FORMULA 圈速 HUD", Padding = new Thickness(11, 6, 11, 6),
+            Margin = new Thickness(7, 0, 0, 0), MinWidth = 112 };
+        formulaLapSelection.Click += (_, _) => SelectHud(formulaLapHud);
+        selectionPanel.Children.Add(formulaLapSelection);
+        seasonalFinishSelection = new ToggleButton
+        {
+            Content = T("赛后确认"), Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(7, 0, 0, 0)
+        };
+        seasonalFinishSelection.Click += (_, _) =>
+        {
+            seasonalPreviewVisible = selectedHud != seasonalFinishHud || !seasonalPreviewVisible;
+            SelectHud(seasonalPreviewVisible ? seasonalFinishHud : dashboardHud);
+            ApplyHuds(clamp: true);
+        };
+        selectionPanel.Children.Add(seasonalFinishSelection);
         driftSelection = new ToggleButton
         {
             Content = "漂移 HUD · 实验性",
@@ -676,16 +714,16 @@ internal sealed class OverlayLayoutEditorWindow : Window
         };
         estateRaceSelection.Click += (_, _) => SelectHud(estateRaceHud);
         selectionPanel.Children.Add(estateRaceSelection);
-        var attachLap = new Button
+        attachLapButton = new Button
         {
-            Content = "使圈速 HUD 吸附仪表盘",
+            Content = "吸附到仪表盘",
             Padding = new Thickness(12, 6, 12, 6),
             Margin = new Thickness(10, 0, 0, 0),
-            ToolTip = "将圈速 HUD 的中心、位置和缩放精确同步到仪表盘"
+            ToolTip = "让选中的圈速 HUD 跟随仪表盘；拖动后恢复独立位置。"
         };
-        attachLap.Click += (_, _) => AttachLapToDashboard();
-        selectionPanel.Children.Add(attachLap);
-        Grid.SetColumn(selectionPanel, 2);
+        attachLapButton.Click += (_, _) => AttachLapToDashboard();
+        selectionPanel.Children.Add(attachLapButton);
+        Grid.SetRow(selectionPanel, 1); Grid.SetColumnSpan(selectionPanel, 5);
         headerGrid.Children.Add(selectionPanel);
 
         metricsText = new TextBlock
@@ -701,9 +739,10 @@ internal sealed class OverlayLayoutEditorWindow : Window
         root.Children.Add(header);
         editorChromePanels.Add(header);
 
-        var previewVisibilityPanel = new StackPanel
+        var previewVisibilityPanel = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
+            MaxWidth = Math.Max(320, Width - 64),
             VerticalAlignment = VerticalAlignment.Center
         };
         previewVisibilityPanel.Children.Add(new TextBlock
@@ -740,8 +779,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
         previewVisibilityPanel.Children.Add(dashboardPreviewVisibility);
         lapPreviewVisibility = new ToggleButton
         {
-            Content = "圈速：显示",
-            IsChecked = true,
+            Content = lapPreviewVisible ? "经典圈速：显示" : "经典圈速：隐藏",
+            IsChecked = lapPreviewVisible,
             Padding = new Thickness(9, 5, 9, 5),
             Margin = new Thickness(6, 0, 0, 0)
         };
@@ -750,6 +789,10 @@ internal sealed class OverlayLayoutEditorWindow : Window
                 lapHud,
                 lapPreviewVisibility.IsChecked == true);
         previewVisibilityPanel.Children.Add(lapPreviewVisibility);
+        formulaLapPreviewVisibility = new ToggleButton { Content = formulaLapPreviewVisible ? "FORMULA 圈速：显示" : "FORMULA 圈速：隐藏",
+            IsChecked = formulaLapPreviewVisible, Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(6, 0, 0, 0) };
+        formulaLapPreviewVisibility.Click += (_, _) => SetHudPreviewVisibility(formulaLapHud, formulaLapPreviewVisibility.IsChecked == true);
+        previewVisibilityPanel.Children.Add(formulaLapPreviewVisibility);
         driftPreviewVisibility = new ToggleButton
         {
             Content = "漂移：显示",
@@ -776,7 +819,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
         previewVisibilityPanel.Children.Add(estateRacePreviewVisibility);
         var previewVisibilityBar = new Border
         {
-            Margin = new Thickness(18, 82, 18, 0),
+            Margin = new Thickness(18, 126, 18, 0),
             Padding = new Thickness(10, 7, 10, 7),
             CornerRadius = new CornerRadius(8),
             Background = new SolidColorBrush(Color.FromArgb(225, 13, 18, 23)),
@@ -934,6 +977,17 @@ internal sealed class OverlayLayoutEditorWindow : Window
         root.Children.Add(estateRaceWidgetPanel);
         editorChromePanels.Add(estateRaceWidgetPanel);
 
+        void PositionEditorPanels()
+        {
+            var previewTop = header.Margin.Top + header.ActualHeight + 10;
+            previewVisibilityBar.Margin = new Thickness(18, previewTop, 18, 0);
+            var widgetsTop = previewTop + previewVisibilityBar.ActualHeight + 8;
+            dashboardWidgetPanel.Margin = new Thickness(18, widgetsTop, 18, 0);
+            estateRaceWidgetPanel.Margin = new Thickness(18, widgetsTop, 18, 0);
+        }
+        header.SizeChanged += (_, _) => PositionEditorPanels();
+        previewVisibilityBar.SizeChanged += (_, _) => PositionEditorPanels();
+
         var footer = new Border
         {
             Margin = new Thickness(18),
@@ -1069,9 +1123,11 @@ internal sealed class OverlayLayoutEditorWindow : Window
             CornerRadius = new CornerRadius(3),
             Background = Brushes.Transparent,
             Cursor = Cursors.SizeAll,
-            Child = new HudSurface(
+            Child = kind == EditorHudKind.SeasonalFinish
+                ? new Viewbox { Child = SeasonalFinishSurface.Preview(), Opacity = original.SeasonalFinishHud?.Opacity ?? 1 }
+                : new HudSurface(
                 getContributions,
-                () => CurrentLayout(),
+                () => CurrentLayout() with { ShowClassicLapHud = true, ShowFormulaLapHud = true },
                 surfaceKind,
                 layoutPreview: true)
         };
@@ -1093,16 +1149,24 @@ internal sealed class OverlayLayoutEditorWindow : Window
     {
         var dashboard = OverlayLayoutGeometry.Bounds(original, OverlayHudKind.Dashboard);
         var lap = OverlayLayoutGeometry.Bounds(original, OverlayHudKind.Lap);
+        var formulaLap = OverlayLayoutGeometry.Bounds(original, OverlayHudKind.FormulaLap);
         var drift = OverlayLayoutGeometry.Bounds(original, OverlayHudKind.Drift);
-        dashboardHud.Scale = Math.Min(original.Scale, MaximumScale());
+        dashboardHud.Scale = Math.Min(original.Scale, MaximumScale(dashboardHud));
         dashboardHud.Left = dashboard.Left - Left;
         dashboardHud.Top = dashboard.Top - Top;
-        lapHud.Scale = Math.Min(original.LapHudScale ?? original.Scale, MaximumScale());
+        lapHud.Scale = Math.Min(original.LapHudScale ?? original.Scale, MaximumScale(lapHud));
         lapHud.Left = lap.Left - Left;
         lapHud.Top = lap.Top - Top;
+        formulaLapHud.Scale = Math.Min(original.FormulaLapHudScale ?? original.Scale, MaximumScale(formulaLapHud));
+        formulaLapHud.Left = formulaLap.Left - Left; formulaLapHud.Top = formulaLap.Top - Top;
+        var seasonal = SeasonalFinishHudSettings.Normalize(original.SeasonalFinishHud);
+        seasonalFinishHud.Scale = Math.Min(seasonal.Scale, MaximumScale(seasonalFinishHud));
+        var seasonalPosition = SeasonalFinishWindow.Position(seasonal with { Scale = seasonalFinishHud.Scale }, target);
+        seasonalFinishHud.Left = seasonalPosition.X - Left;
+        seasonalFinishHud.Top = seasonalPosition.Y - Top;
         driftHud.Scale = Math.Min(
             original.DriftHudScale ?? original.Scale,
-            MaximumScale());
+            MaximumScale(driftHud));
         driftHud.Left = drift.Left - Left;
         driftHud.Top = drift.Top - Top;
         estateRaceHud.Scale = 1;
@@ -1124,6 +1188,14 @@ internal sealed class OverlayLayoutEditorWindow : Window
             LapHudTop = Top + lapHud.Top,
             LapHudScale = lapHud.Scale,
             LapHudAttachedToDashboard = lapAttached,
+            FormulaLapHudLeft = original.FormulaLapHudLeft is null && !formulaLayoutEdited ? null : Left + formulaLapHud.Left,
+            FormulaLapHudTop = original.FormulaLapHudTop is null && !formulaLayoutEdited ? null : Top + formulaLapHud.Top,
+            FormulaLapHudScale = formulaLapHud.Scale,
+            FormulaLapHudAttachedToDashboard = formulaLapAttached,
+            SeasonalFinishHud = seasonalLayoutEdited ? SeasonalFinishHudSettings.Normalize(original.SeasonalFinishHud) with
+            {
+                Left = Left + seasonalFinishHud.Left, Top = Top + seasonalFinishHud.Top, Scale = seasonalFinishHud.Scale
+            } : original.SeasonalFinishHud,
             DriftHudLeft = Left + driftHud.Left,
             DriftHudTop = Top + driftHud.Top,
             DriftHudScale = driftHud.Scale,
@@ -1143,8 +1215,13 @@ internal sealed class OverlayLayoutEditorWindow : Window
     private void ApplyHuds(bool clamp)
     {
         if (lapAttached) SyncLapToDashboard();
+        if (formulaLapAttached) SyncFormulaLapToDashboard();
         ApplyHud(dashboardHud, clamp);
         ApplyHud(lapHud, clamp);
+        ApplyHud(formulaLapHud, clamp);
+        ApplyHud(seasonalFinishHud, clamp);
+        seasonalFinishHud.Frame.Visibility = seasonalPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (clamp && formulaLapAttached && formulaLapHud.Top <= 0) formulaLapAttached = false;
         ApplyHud(driftHud, clamp);
         ApplyHud(estateRaceHud, clamp);
         dashboardHud.Frame.Visibility = dashboardPreviewVisible
@@ -1153,6 +1230,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
         lapHud.Frame.Visibility = lapPreviewVisible
             ? Visibility.Visible
             : Visibility.Collapsed;
+        formulaLapHud.Frame.Visibility = formulaLapPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
         driftHud.Frame.Visibility = driftPreviewVisible
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -1185,6 +1263,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
         selectedHud = hud;
         Canvas.SetZIndex(dashboardHud.Frame, hud == dashboardHud ? 14 : 10);
         Canvas.SetZIndex(lapHud.Frame, hud == lapHud ? 14 : 10);
+        Canvas.SetZIndex(formulaLapHud.Frame, hud == formulaLapHud ? 14 : 10);
+        Canvas.SetZIndex(seasonalFinishHud.Frame, hud == seasonalFinishHud ? 14 : 10);
         Canvas.SetZIndex(driftHud.Frame, hud == driftHud ? 14 : 10);
         Canvas.SetZIndex(estateRaceHud.Frame, hud == estateRaceHud ? 14 : 10);
         foreach (var (thumb, _) in handles) Canvas.SetZIndex(thumb, 30);
@@ -1198,6 +1278,9 @@ internal sealed class OverlayLayoutEditorWindow : Window
     {
         dashboardSelection.IsChecked = selectedHud == dashboardHud;
         lapSelection.IsChecked = selectedHud == lapHud;
+        formulaLapSelection.IsChecked = selectedHud == formulaLapHud;
+        seasonalFinishSelection.IsChecked = selectedHud == seasonalFinishHud;
+        attachLapButton.IsEnabled = selectedHud == lapHud || selectedHud == formulaLapHud;
         driftSelection.IsChecked = selectedHud == driftHud;
         estateRaceSelection.IsChecked = selectedHud == estateRaceHud;
         dashboardWidgetPanel.Visibility = editorChromeVisible &&
@@ -1216,6 +1299,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
             selectedHud == lapHud
                 ? Color.FromRgb(73, 211, 235)
                 : Color.FromArgb(150, 73, 211, 235));
+        formulaLapHud.Frame.BorderBrush = new SolidColorBrush(selectedHud == formulaLapHud ? Color.FromRgb(73, 211, 235) : Color.FromArgb(150, 73, 211, 235));
         driftHud.Frame.BorderBrush = new SolidColorBrush(
             selectedHud == driftHud
                 ? Color.FromRgb(242, 184, 39)
@@ -1228,17 +1312,22 @@ internal sealed class OverlayLayoutEditorWindow : Window
             selectedHud == dashboardHud ? 2.5 : 1.2);
         lapHud.Frame.BorderThickness = new Thickness(
             selectedHud == lapHud ? 2.5 : 1.2);
+        formulaLapHud.Frame.BorderThickness = new Thickness(selectedHud == formulaLapHud ? 2.5 : 1.2);
+        seasonalFinishHud.Frame.BorderBrush = new SolidColorBrush(Color.FromArgb(selectedHud == seasonalFinishHud ? (byte)255 : (byte)130, 126, 203, 246));
+        seasonalFinishHud.Frame.BorderThickness = new Thickness(selectedHud == seasonalFinishHud ? 2.5 : 1.2);
         driftHud.Frame.BorderThickness = new Thickness(
             selectedHud == driftHud ? 2.5 : 1.2);
         estateRaceHud.Frame.BorderThickness = new Thickness(0);
         var name = selectedHud.Kind switch
         {
             EditorHudKind.Dashboard => T("仪表盘 HUD"),
-            EditorHudKind.Lap => T("圈速 HUD"),
+            EditorHudKind.Lap => T("经典圈速 HUD"),
+            EditorHudKind.FormulaLap => T("FORMULA 圈速 HUD"),
+            EditorHudKind.SeasonalFinish => T("赛后确认"),
             EditorHudKind.Drift => T("漂移 HUD · 实验性"),
             _ => $"{T("地产赛事")} · {EstateRaceWidgetName(selectedEstateRaceWidget)}"
         };
-        var attachment = selectedHud.Kind == EditorHudKind.Lap && lapAttached
+        var attachment = (selectedHud.Kind == EditorHudKind.Lap && lapAttached || selectedHud.Kind == EditorHudKind.FormulaLap && formulaLapAttached)
             ? T(" · 已吸附")
             : string.Empty;
         metricsText.Text =
@@ -1287,6 +1376,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
     {
         EditorHudKind.Dashboard => dashboardPreviewVisible,
         EditorHudKind.Lap => lapPreviewVisible,
+        EditorHudKind.FormulaLap => formulaLapPreviewVisible,
+        EditorHudKind.SeasonalFinish => seasonalPreviewVisible,
         EditorHudKind.Drift => driftPreviewVisible,
         _ => estateRacePreviewVisible
     };
@@ -1295,6 +1386,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
     {
         if (hud == dashboardHud) dashboardPreviewVisible = isVisible;
         else if (hud == lapHud) lapPreviewVisible = isVisible;
+        else if (hud == formulaLapHud) formulaLapPreviewVisible = isVisible;
         else if (hud == driftHud) driftPreviewVisible = isVisible;
         else estateRacePreviewVisible = isVisible;
 
@@ -1304,8 +1396,10 @@ internal sealed class OverlayLayoutEditorWindow : Window
             : "仪表盘：隐藏");
         lapPreviewVisibility.IsChecked = lapPreviewVisible;
         lapPreviewVisibility.Content = T(lapPreviewVisible
-            ? "圈速：显示"
-            : "圈速：隐藏");
+            ? "经典圈速：显示"
+            : "经典圈速：隐藏");
+        formulaLapPreviewVisibility.IsChecked = formulaLapPreviewVisible;
+        formulaLapPreviewVisibility.Content = T(formulaLapPreviewVisible ? "FORMULA 圈速：显示" : "FORMULA 圈速：隐藏");
         driftPreviewVisibility.IsChecked = driftPreviewVisible;
         driftPreviewVisibility.Content = T(driftPreviewVisible
             ? "漂移：显示"
@@ -1317,7 +1411,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
 
         if (!isVisible && selectedHud == hud)
         {
-            var replacement = new[] { dashboardHud, lapHud, driftHud, estateRaceHud }
+            var replacement = new[] { dashboardHud, lapHud, formulaLapHud, driftHud, estateRaceHud }
                 .FirstOrDefault(IsHudPreviewVisible);
             if (replacement is not null) SelectHud(replacement);
         }
@@ -1351,7 +1445,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
         }
 
         var bounds = DashboardWidgetLayoutSettings.DefaultBounds(
-            selectedDashboardWidget);
+            selectedDashboardWidget, original.DashboardThemeId);
         var dashboardWidth = HudWidth(dashboardHud);
         var dashboardHeight = HudHeight(dashboardHud);
         dashboardWidgetFrame.Width = Math.Max(16, bounds.Width * dashboardWidth);
@@ -1400,7 +1494,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
         var pointer = eventArgs.GetPosition(canvas);
         var dashboardWidth = HudWidth(dashboardHud);
         var dashboardHeight = HudHeight(dashboardHud);
-        var bounds = DashboardWidgetLayoutSettings.DefaultBounds(selectedDashboardWidget);
+        var bounds = DashboardWidgetLayoutSettings.DefaultBounds(selectedDashboardWidget, original.DashboardThemeId);
         var proposed = widgetDragStart with
         {
             OffsetX = widgetDragStart.OffsetX +
@@ -1428,7 +1522,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
             selectedDashboardWidget,
             DashboardWidgetLayoutSettings.ClampToCanvas(
                 selectedDashboardWidget,
-                next));
+                next, original.DashboardThemeId));
         PositionDashboardWidgetFrame();
         InvalidateDashboardPreview();
         ShowGuides(snapped with
@@ -1695,6 +1789,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
             return;
         }
         if (hud == lapHud) lapAttached = false;
+        if (hud == formulaLapHud) { formulaLapAttached = false; formulaLayoutEdited = true; }
+        if (hud == seasonalFinishHud) seasonalLayoutEdited = true;
         draggingHud = hud;
         dragOrigin = eventArgs.GetPosition(canvas);
         dragStartLeft = hud.Left;
@@ -1729,7 +1825,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
             ActualWidth,
             ActualHeight);
 
-        if (hud == lapHud)
+        if (hud == lapHud || hud == formulaLapHud)
         {
             var assisted = OverlayHudSnapping.AssistLapNearDashboard(
                 snapped.Left,
@@ -1768,6 +1864,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
     {
         resizingHud = selectedHud;
         if (resizingHud == lapHud) lapAttached = false;
+        if (resizingHud == formulaLapHud) { formulaLapAttached = false; formulaLayoutEdited = true; }
+        if (resizingHud == seasonalFinishHud) seasonalLayoutEdited = true;
         if (resizingHud == estateRaceHud)
         {
             resizeStartCenterX = Canvas.GetLeft(estateRaceWidgetFrame) +
@@ -1837,13 +1935,13 @@ internal sealed class OverlayLayoutEditorWindow : Window
         hud.Scale = Math.Min(
             OverlayResizeMath.ScaleFromCenteredDrag(
                 resizeStartScale,
-                original.Width,
-                original.Height,
+                HudBaseSize(hud).Width,
+                HudBaseSize(hud).Height,
                 signedHorizontal,
                 signedVertical,
                 resizeHorizontally,
                 resizeVertically),
-            MaximumScale());
+            MaximumScale(hud));
         var width = HudWidth(hud);
         var height = HudHeight(hud);
         hud.Left = resizeStartCenterX - width / 2;
@@ -1930,6 +2028,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
     private void CenterHud(EditorHud hud)
     {
         if (hud == lapHud) lapAttached = false;
+        if (hud == formulaLapHud) { formulaLapAttached = false; formulaLayoutEdited = true; }
+        if (hud == seasonalFinishHud) seasonalLayoutEdited = true;
         hud.Left = (ActualWidth - HudWidth(hud)) / 2;
         hud.Top = (ActualHeight - HudHeight(hud)) / 2;
         if (hud == dashboardHud && lapAttached) SyncLapToDashboard();
@@ -1944,6 +2044,13 @@ internal sealed class OverlayLayoutEditorWindow : Window
 
     private void AttachLapToDashboard()
     {
+        if (selectedHud == formulaLapHud)
+        {
+            formulaLayoutEdited = true;
+            formulaLapAttached = true;
+            ApplyHuds(clamp: true);
+            return;
+        }
         lapAttached = true;
         SyncLapToDashboard();
         SelectHud(lapHud);
@@ -1958,9 +2065,26 @@ internal sealed class OverlayLayoutEditorWindow : Window
 
     private void SyncLapToDashboard()
     {
-        lapHud.Left = dashboardHud.Left;
-        lapHud.Top = dashboardHud.Top;
         lapHud.Scale = dashboardHud.Scale;
+        var attached = OverlayLayoutGeometry.AttachLapToDashboard(original with
+        {
+            Left = dashboardHud.Left, Top = dashboardHud.Top, Scale = dashboardHud.Scale
+        });
+        lapHud.Left = attached.LapHudLeft ?? dashboardHud.Left;
+        lapHud.Top = attached.LapHudTop ?? dashboardHud.Top;
+    }
+
+    private void SyncFormulaLapToDashboard()
+    {
+        var attached = OverlayLayoutGeometry.AttachFormulaLapToDashboard(original with
+        {
+            Left = dashboardHud.Left, Top = dashboardHud.Top, Scale = dashboardHud.Scale,
+            ShowClassicLapHud = original.ShowClassicLapHud, ShowFormulaLapHud = original.ShowFormulaLapHud,
+            LapHudLeft = lapHud.Left, LapHudTop = lapHud.Top, LapHudScale = lapHud.Scale, LapHudAttachedToDashboard = lapAttached,
+            FormulaLapHudScale = formulaLapHud.Scale
+        });
+        formulaLapHud.Left = attached.FormulaLapHudLeft ?? dashboardHud.Left;
+        formulaLapHud.Top = attached.FormulaLapHudTop ?? dashboardHud.Top;
     }
 
     private double SelectedScale() => selectedHud == estateRaceHud
@@ -1977,21 +2101,23 @@ internal sealed class OverlayLayoutEditorWindow : Window
 
     private double HudWidth(EditorHud hud) => hud == estateRaceHud
         ? estateRaceViewportWidth
-        : OverlayScaleSettings.ScaledDimension(original.Width, hud.Scale);
+        : OverlayScaleSettings.ScaledDimension(HudBaseSize(hud).Width, hud.Scale);
 
     private double HudHeight(EditorHud hud) => hud == estateRaceHud
         ? estateRaceViewportHeight
-        : OverlayScaleSettings.ScaledDimension(original.Height, hud.Scale);
+        : OverlayScaleSettings.ScaledDimension(HudBaseSize(hud).Height, hud.Scale);
 
-    private double MaximumScale() => Math.Min(
-        OverlayScaleSettings.Maximum,
-        Math.Min(
-            Math.Max(
-                OverlayScaleSettings.Minimum,
-                (ActualWidth - 48) / original.Width),
-            Math.Max(
-                OverlayScaleSettings.Minimum,
-                (ActualHeight - 120) / original.Height)));
+    private (double Width, double Height) HudBaseSize(EditorHud hud) => hud == seasonalFinishHud
+        ? (SeasonalFinishHudSettings.CardWidth, SeasonalFinishHudSettings.CardHeight) : OverlayLayoutGeometry.BaseSize(original,
+        hud == dashboardHud ? OverlayHudKind.Dashboard : hud == lapHud ? OverlayHudKind.Lap : hud == formulaLapHud ? OverlayHudKind.FormulaLap : OverlayHudKind.Drift);
+
+    private double MaximumScale(EditorHud? hud = null)
+    {
+        var size = HudBaseSize(hud ?? selectedHud);
+        return Math.Min(OverlayScaleSettings.Maximum, Math.Min(
+            Math.Max(OverlayScaleSettings.Minimum, (ActualWidth - 48) / size.Width),
+            Math.Max(OverlayScaleSettings.Minimum, (ActualHeight - 120) / size.Height)));
+    }
 
     private void ShowGuides(OverlaySnapResult result)
     {
@@ -2138,6 +2264,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
     {
         Dashboard,
         Lap,
+        FormulaLap,
+        SeasonalFinish,
         Drift,
         EstateRace
     }

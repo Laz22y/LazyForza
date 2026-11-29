@@ -28,7 +28,7 @@ internal sealed class AboutPage : ScrollViewer
     private bool loading;
 
     internal AboutPage(Action<string> openLink, ReleaseHistorySnapshot? history,
-        Func<CancellationToken, Task<ReleaseHistorySnapshot>> loadHistory)
+        Func<CancellationToken, Task<ReleaseHistorySnapshot>> loadHistory, Action? openWhatsNew = null)
     {
         this.openLink = openLink;
         this.history = history;
@@ -64,6 +64,15 @@ internal sealed class AboutPage : ScrollViewer
         refresh.Click += async (_, _) => await RefreshAsync();
         DockPanel.SetDock(refresh, Dock.Right);
         newsHeader.Children.Add(refresh);
+        if (openWhatsNew is not null)
+        {
+            var highlights = Link(T("whatsNew.title", "新功能"), null, null, "newspaper");
+            highlights.Padding = refresh.Padding;
+            highlights.Margin = new Thickness(0, 0, 8, 0);
+            highlights.Click += (_, _) => openWhatsNew();
+            DockPanel.SetDock(highlights, Dock.Right);
+            newsHeader.Children.Add(highlights);
+        }
         var newsLabels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
         newsLabels.Children.Add(Text(T("about.announcements", "更新公告"), 18, bold: true));
         historyStatus = Text("", 12, muted: true);
@@ -205,11 +214,12 @@ internal sealed class AboutPage : ScrollViewer
         {
             "globe" => "M 12 2 A 10 10 0 1 0 12 22 A 10 10 0 1 0 12 2 M 2 12 H 22 M 12 2 C 5 7 5 17 12 22 C 19 17 19 7 12 2",
             "book" => "M 12 5 C 8 2 3 3 2 4 L 2 20 C 5 18 9 19 12 21 C 15 19 19 18 22 20 L 22 4 C 18 2 15 3 12 5 L 12 21",
+            "newspaper" => "M 5 3 H 21 V 18 Q 21 21 18 21 H 5 Q 3 21 3 19 V 8 H 5 Z M 8 7 H 18 M 8 11 H 18 M 8 15 H 14",
             "previous" => "M 15 5 L 8 12 L 15 19",
             "next" => "M 9 5 L 16 12 L 9 19",
             _ => "M 21 8 A 9 9 0 1 0 21 16 M 21 2 L 21 8 L 15 8"
         };
-        var size = kind is "refresh" or "previous" or "next" ? 16 : 26;
+        var size = kind is "refresh" or "previous" or "next" or "newspaper" ? 16 : 26;
         var path = new VectorPath { Data = Geometry.Parse(data), Width = size, Height = size,
             Stretch = Stretch.Uniform, StrokeThickness = 1.5, VerticalAlignment = VerticalAlignment.Center };
         path.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentBrush");

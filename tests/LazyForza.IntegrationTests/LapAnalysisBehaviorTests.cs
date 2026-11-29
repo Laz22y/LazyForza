@@ -668,7 +668,7 @@ public sealed partial class LapAnalysisBehaviorTests
                 var arrivalTime = DateTimeOffset.UnixEpoch;
                 foreach (var point in expected.Points)
                 {
-                    // Shared starts may need the bounded 1,800 m window to reach a fork.
+                    // All routes in this catalog have distinguishing evidence within 1,800 m.
                     if (point.S > 1_800) break;
                     SendLiveTrackFrame(module, point, ref sequence, ref arrivalTime);
                     if (module.CurrentTrack is not null) break;
@@ -689,7 +689,7 @@ public sealed partial class LapAnalysisBehaviorTests
                 string.Join("; ", wrongMatches));
             Assert.IsEmpty(
                 unresolved,
-                "Every official route must identify itself within the automatic matching travel limit: " +
+                "Every official route must identify itself within the audited 1,800 m opening: " +
                 string.Join("; ", unresolved));
             Console.WriteLine(
                 $"Official matching audit: exact={officialTracks.Length - unresolved.Count}, " +
@@ -1497,6 +1497,166 @@ public sealed partial class LapAnalysisBehaviorTests
         }
     }
 
+    [DataTestMethod]
+    [DataRow(TelemetrySourceKind.Live, true, true)]
+    [DataRow(TelemetrySourceKind.Live, true, false)]
+    [DataRow(TelemetrySourceKind.Live, false, false)]
+    [DataRow(TelemetrySourceKind.Replay, true, false)]
+    public void PostRaceSignalsRequireLiveOfficialFinishAndDriving(TelemetrySourceKind source, bool finished, bool publishesLastLap)
+    {
+        var databasePath = Path.Combine(Path.GetTempPath(), $"lazyforza-post-race-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var store = new LazyForzaStore(databasePath);
+            var official = SavePointToPointTrack(store, source, TrackCatalogKind.PlaygroundOfficial);
+            var module = new LapAnalysisModule(store, source);
+            var feed = new PointToPointFrameFeed(module, source);
+            var ends = new List<LiveCompetitionEnd>();
+            module.LiveCompetitionEnded += ends.Add;
+            feed.Send(1);
+            feed.Drive(2, finished ? 199 : 99);
+            if (finished) feed.Send(200, lastLapOverride: publishesLastLap ? 20 : 0);
+            var session = module.CurrentSessionId;
+            for (var i = 0; i < 35; i++) feed.SendInactive();
+            Assert.HasCount(0, ends, "An inactive stream must not end the competition.");
+            // The recovered finish must also work when non-race driving retains the old lap clock.
+            for (var i = 0; i < 21; i++) feed.SendFreeRoam(publishesLastLap ? 0 : 20);
+            if (source == TelemetrySourceKind.Live)
+            {
+                Assert.HasCount(1, ends);
+                Assert.AreEqual(session, ends[0].SessionId);
+                Assert.AreEqual(finished ? official.Name : null, ends[0].FinishedOfficialTrack);
+                Assert.AreEqual(LiveCompetitionExit.FreeDriving, ends[0].Exit);
+                Assert.AreEqual(1, ends[0].CarOrdinal);
+                Assert.AreEqual(800, ends[0].PerformanceIndex);
+                Assert.AreEqual(-.2, (ends[0].StartedAt - DateTimeOffset.UnixEpoch).TotalSeconds, .001);
+            }
+            else Assert.HasCount(0, ends);
+            for (var i = 0; i < 85; i++) feed.SendFreeRoam();
+            Assert.HasCount(source == TelemetrySourceKind.Live ? 1 : 0, ends);
+            Assert.AreEqual(finished ? 1 : 0, module.VisibleLaps.Count);
+            if (finished)
+            {
+                Assert.AreEqual(official.Id, module.VisibleLaps[0].TrackId);
+                Assert.AreEqual(20, module.VisibleLaps[0].TotalSeconds, .001);
+                Assert.IsTrue(module.VisibleLaps[0].IsValid);
+            }
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow(0, LiveCompetitionExit.NextCompetition)]
+    [DataRow(1, LiveCompetitionExit.Uncertain)]
+    [DataRow(5, LiveCompetitionExit.FreeDriving)]
+    public void BriefFreeDrivingBeforeFastTravelIsRetainedAtTheNextGrid(int freeDrivingFrames, LiveCompetitionExit expected)
+    {
+        var databasePath = Path.Combine(Path.GetTempPath(), $"lazyforza-seasonal-next-grid-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var store = new LazyForzaStore(databasePath);
+            var source = TelemetrySourceKind.Live;
+            var official = SavePointToPointTrack(store, source, TrackCatalogKind.PlaygroundOfficial);
+            var module = new LapAnalysisModule(store, source);
+            var feed = new PointToPointFrameFeed(module, source);
+            var ends = new List<LiveCompetitionEnd>();
+            module.LiveCompetitionEnded += ends.Add;
+            feed.Drive(1, 199);
+            feed.Send(200, lastLapOverride: 20);
+            var session = module.CurrentSessionId;
+            for (var i = 0; i < freeDrivingFrames; i++) feed.SendFreeRoam();
+            // Both multiplayer loading and solo fast travel can interrupt telemetry.
+            for (var i = 0; i < 25; i++) feed.SendInactive();
+            Assert.HasCount(0, ends);
+            feed.Send(1);
+            Assert.AreNotEqual(session, module.CurrentSessionId);
+            Assert.HasCount(1, ends);
+            Assert.AreEqual(session, ends[0].SessionId);
+            Assert.AreEqual(official.Name, ends[0].FinishedOfficialTrack);
+            Assert.AreEqual(expected, ends[0].Exit);
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow("counter-reset", false, true)]
+    [DataRow("counter-reset", true, true)]
+    [DataRow("official-last-lap", false, true)]
+    [DataRow("geometry-recovery", false, true)]
+    [DataRow("continued-next-lap", false, false)]
+    [DataRow("rewound", false, false)]
+    public void OfficialCircuitPublishesFinishOnlyWithTerminalEvidence(string timing, bool directNextRace, bool expectedFinish)
+    {
+        var databasePath = Path.Combine(Path.GetTempPath(), $"lazyforza-circuit-finish-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var store = new LazyForzaStore(databasePath);
+            var source = TelemetrySourceKind.Live;
+            var official = SaveCircleTrack(store, source: source, catalogKind: TrackCatalogKind.PlaygroundOfficial);
+            var nextStart = new Vector3F(2000, 0, 1000);
+            if (directNextRace)
+                SaveCircleTrack(store, "Next circuit", nextStart, source, TrackCatalogKind.PlaygroundOfficial);
+            var module = new LapAnalysisModule(store, source);
+            var feed = new CircleFrameFeed(module, source);
+            var ends = new List<LiveCompetitionEnd>();
+            module.LiveCompetitionEnded += ends.Add;
+
+            feed.Send(0, 20, raceTimeOverride: 2.1f);
+            feed.Send(0, 0, raceTimeOverride: 2.2f);
+            for (var step = 1; step <= 239; step++)
+                feed.Send(0, step, raceTimeOverride: 2.2f + step / 10f);
+            feed.Send(1, 0, raceTimeOverride: 26.22f, lastLapOverride: 24.02f);
+            Assert.HasCount(1, module.CurrentSessionLaps);
+            Assert.HasCount(0, ends, "A completed lap alone is not a race end.");
+            for (var step = 1; step <= 239; step++)
+                feed.Send(1, step, raceTimeOverride: 26.22f + step / 10f, lastLapOverride: 24.02f);
+
+            if (timing is "official-last-lap" or "geometry-recovery")
+                feed.Send(1, 240, raceTimeOverride: 50.22f, lastLapOverride: timing == "official-last-lap" ? 24f : 24.02f);
+            else
+                feed.Send(2, 0, raceTimeOverride: 50.22f, lastLapOverride: 24f);
+            if (timing == "continued-next-lap")
+            {
+                for (var step = 1; step <= 40; step++)
+                    feed.Send(2, step, raceTimeOverride: 50.22f + step / 10f, lastLapOverride: 24f);
+            }
+            if (timing == "rewound")
+                feed.Send(1, 230, raceTimeOverride: 49.22f, lastLapOverride: 24.02f);
+            Assert.HasCount(0, ends);
+
+            var session = module.CurrentSessionId;
+            if (directNextRace)
+            {
+                var start = Position(1);
+                feed.Send(0, 1, new(start.X + nextStart.X, start.Y + nextStart.Y, start.Z + nextStart.Z),
+                    raceTimeOverride: .2f, speed: 0);
+            }
+            else
+            {
+                feed.SendInactive();
+                Assert.HasCount(0, ends, "The results screen is only a suspension.");
+                for (var step = 0; step <= 20; step++) feed.SendFreeRoam();
+            }
+
+            Assert.HasCount(1, ends);
+            Assert.AreEqual(session, ends[0].SessionId);
+            Assert.AreEqual(expectedFinish ? official.Name : null, ends[0].FinishedOfficialTrack);
+            Assert.AreEqual(directNextRace ? LiveCompetitionExit.NextCompetition : LiveCompetitionExit.FreeDriving, ends[0].Exit);
+            Assert.AreEqual(1, ends[0].CarOrdinal);
+            Assert.AreEqual(800, ends[0].PerformanceIndex);
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
     [TestMethod]
     public void PointToPointRestartRecoversPendingRunWhenLastLapNeverArrives()
     {
@@ -1628,7 +1788,9 @@ public sealed partial class LapAnalysisBehaviorTests
     private static TrackTemplate SaveCircleTrack(
         LazyForzaStore store,
         string name = "Integration circle",
-        Vector3F? offset = null)
+        Vector3F? offset = null,
+        TelemetrySourceKind source = TelemetrySourceKind.Simulator,
+        TrackCatalogKind catalogKind = TrackCatalogKind.UserCustom)
     {
         const int framesPerLap = 240;
         var translation = offset ?? default;
@@ -1640,7 +1802,11 @@ public sealed partial class LapAnalysisBehaviorTests
                 position.Z + translation.Z))
             .Select(position => new TrackPoint(position.X, position.Y, position.Z, 0, 0, 0))
             .ToArray();
-        var track = TrackAlgorithms.BuildTemplate(name, rawPoints) with { Source = "simulator" };
+        var track = TrackAlgorithms.BuildTemplate(name, rawPoints) with
+        {
+            Source = TelemetryDataPartition.TrackSource(source),
+            CatalogKind = catalogKind
+        };
         store.SaveTrack(track, TrackAlgorithms.CreateSectors(track));
         return track;
     }
@@ -1659,7 +1825,8 @@ public sealed partial class LapAnalysisBehaviorTests
         return track;
     }
 
-    private static void SavePointToPointTrack(LazyForzaStore store)
+    private static TrackTemplate SavePointToPointTrack(LazyForzaStore store,
+        TelemetrySourceKind source = TelemetrySourceKind.Simulator, TrackCatalogKind catalogKind = TrackCatalogKind.UserCustom)
     {
         var rawPoints = Enumerable.Range(0, 201)
             .Select(index => PointToPointPosition(index))
@@ -1668,8 +1835,9 @@ public sealed partial class LapAnalysisBehaviorTests
         var track = TrackAlgorithms.BuildTemplate(
             "Integration point-to-point",
             rawPoints,
-            layoutKind: TrackLayoutKind.PointToPoint) with { Source = "simulator" };
+            layoutKind: TrackLayoutKind.PointToPoint) with { Source = TelemetryDataPartition.TrackSource(source), CatalogKind = catalogKind };
         store.SaveTrack(track, TrackAlgorithms.CreateSectors(track));
+        return track;
     }
 
     private static LapHudState Hud(LapAnalysisModule module) =>
@@ -1750,7 +1918,7 @@ public sealed partial class LapAnalysisBehaviorTests
         }
     }
 
-    private sealed class PointToPointFrameFeed(LapAnalysisModule module)
+    private sealed class PointToPointFrameFeed(LapAnalysisModule module, TelemetrySourceKind source = TelemetrySourceKind.Simulator)
     {
         private long sequence;
         private DateTimeOffset arrivalTime = DateTimeOffset.UnixEpoch;
@@ -1790,7 +1958,7 @@ public sealed partial class LapAnalysisBehaviorTests
                 Gear = 4
             };
             var normalized = new NormalizedTelemetry(180, 89.5, 200, 200 / 255d, 0, 0, 0, 0.625, default);
-            module.Observe(new TelemetryFrame(sequence++, arrivalTime, TelemetrySourceKind.Simulator, raw, normalized, ReadOnlyMemory<byte>.Empty));
+            module.Observe(new TelemetryFrame(sequence++, arrivalTime, source, raw, normalized, ReadOnlyMemory<byte>.Empty));
             arrivalTime += TimeSpan.FromMilliseconds(100);
         }
 
@@ -1802,29 +1970,32 @@ public sealed partial class LapAnalysisBehaviorTests
                 TimestampMS = (uint)(sequence * 100)
             };
             var normalized = new NormalizedTelemetry(0, 0, 0, 0, 0, 0, 0, 0, default);
-            module.Observe(new TelemetryFrame(sequence++, arrivalTime, TelemetrySourceKind.Simulator, raw, normalized, ReadOnlyMemory<byte>.Empty));
+            module.Observe(new TelemetryFrame(sequence++, arrivalTime, source, raw, normalized, ReadOnlyMemory<byte>.Empty));
             arrivalTime += TimeSpan.FromMilliseconds(100);
         }
 
-        public void SendFreeRoam()
+        public void SendFreeRoam(float currentLap = 0)
         {
             var raw = new Fh6RawTelemetry
             {
                 IsRaceOn = 1,
                 TimestampMS = (uint)(sequence * 100),
                 RacePosition = 0,
+                CurrentLap = currentLap,
                 CurrentRaceTime = 0
             };
             var normalized = new NormalizedTelemetry(0, 0, 0, 0, 0, 0, 0, 0, default);
-            module.Observe(new TelemetryFrame(sequence++, arrivalTime, TelemetrySourceKind.Simulator, raw, normalized, ReadOnlyMemory<byte>.Empty));
+            module.Observe(new TelemetryFrame(sequence++, arrivalTime, source, raw, normalized, ReadOnlyMemory<byte>.Empty));
             arrivalTime += TimeSpan.FromMilliseconds(100);
         }
     }
 
-    private sealed class CircleFrameFeed(LapAnalysisModule module)
+    private sealed class CircleFrameFeed(LapAnalysisModule module, TelemetrySourceKind source = TelemetrySourceKind.Simulator)
     {
         private long sequence;
         private DateTimeOffset arrivalTime = DateTimeOffset.UnixEpoch;
+
+        public void AdvanceWithoutFrames(TimeSpan duration) => arrivalTime += duration;
 
         public void Drive(ushort lapNumber, int firstFrame, int lastFrame, int carClass = 4, int performanceIndex = 800)
         {
@@ -1840,7 +2011,9 @@ public sealed partial class LapAnalysisBehaviorTests
             float? lastLapOverride = null,
             int carClass = 4,
             int performanceIndex = 800,
-            float? currentLapOverride = null)
+            float? currentLapOverride = null,
+            float speed = 40,
+            float rpm = 5000)
         {
             const int framesPerLap = 240;
             var currentLap = currentLapOverride ?? lapFrame / 10f;
@@ -1850,14 +2023,14 @@ public sealed partial class LapAnalysisBehaviorTests
                 IsRaceOn = 1,
                 TimestampMS = (uint)(sequence * 100),
                 EngineMaxRpm = 8000,
-                CurrentEngineRpm = 5000,
+                CurrentEngineRpm = rpm,
                 CarOrdinal = 1,
                 CarClass = carClass,
                 CarPerformanceIndex = performanceIndex,
                 DrivetrainType = 1,
                 NumCylinders = 6,
                 Position = positionOverride ?? Position(lapFrame),
-                Speed = 40,
+                Speed = speed,
                 LastLap = lastLapOverride ?? 0,
                 CurrentLap = currentLap,
                 CurrentRaceTime = raceTime,
@@ -1866,8 +2039,8 @@ public sealed partial class LapAnalysisBehaviorTests
                 Accel = 200,
                 Gear = 3
             };
-            var normalized = new NormalizedTelemetry(144, 89.5, 200, 200 / 255d, 0, 0, 0, 0.625, default);
-            module.Observe(new TelemetryFrame(sequence++, arrivalTime, TelemetrySourceKind.Simulator, raw, normalized, ReadOnlyMemory<byte>.Empty));
+            var normalized = new NormalizedTelemetry(speed * 3.6, speed * 2.23694, 200, 200 / 255d, 0, 0, 0, 0.625, default);
+            module.Observe(new TelemetryFrame(sequence++, arrivalTime, source, raw, normalized, ReadOnlyMemory<byte>.Empty));
             arrivalTime += TimeSpan.FromMilliseconds(100);
         }
 
@@ -1879,7 +2052,7 @@ public sealed partial class LapAnalysisBehaviorTests
                 TimestampMS = (uint)(sequence * 100)
             };
             var normalized = new NormalizedTelemetry(0, 0, 0, 0, 0, 0, 0, 0, default);
-            module.Observe(new TelemetryFrame(sequence++, arrivalTime, TelemetrySourceKind.Simulator, raw, normalized, ReadOnlyMemory<byte>.Empty));
+            module.Observe(new TelemetryFrame(sequence++, arrivalTime, source, raw, normalized, ReadOnlyMemory<byte>.Empty));
             arrivalTime += TimeSpan.FromMilliseconds(100);
         }
 
@@ -1893,7 +2066,7 @@ public sealed partial class LapAnalysisBehaviorTests
                 CurrentRaceTime = 0
             };
             var normalized = new NormalizedTelemetry(0, 0, 0, 0, 0, 0, 0, 0, default);
-            module.Observe(new TelemetryFrame(sequence++, arrivalTime, TelemetrySourceKind.Simulator, raw, normalized, ReadOnlyMemory<byte>.Empty));
+            module.Observe(new TelemetryFrame(sequence++, arrivalTime, source, raw, normalized, ReadOnlyMemory<byte>.Empty));
             arrivalTime += TimeSpan.FromMilliseconds(100);
         }
     }
