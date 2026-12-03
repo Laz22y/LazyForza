@@ -113,4 +113,10 @@ internal static class SeasonalProgress
         var rivals = Score(board.Shared.Where(item => item.Type == "Monthly Rivals"), ledger);
         return new(week.Points + rivals.Points / 4, week.TotalPoints + rivals.TotalPoints / 4);
     }
+
+    internal static IEnumerable<SeasonalEvent> BindSeries(SeasonalSeries series) =>
+        Bind(series.Shared, series.Number, SeasonalScope.Series, series.Seasons[0].Start).Concat(
+            series.Seasons.SelectMany((week, index) => Bind(week.Events, series.Number, (SeasonalScope)index, week.Start)));
+
+    internal static SeasonalScore ScoreSeries(SeasonalSeries series, SeasonalCompletionLedger ledger) => Score(BindSeries(series), ledger);
 }

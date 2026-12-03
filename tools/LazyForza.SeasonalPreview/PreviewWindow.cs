@@ -19,7 +19,8 @@ public sealed class PreviewWindow : Window
         var preferences = new SeasonalUnitPreferences(System.IO.Path.Combine(AppContext.BaseDirectory, "preview-settings.json"));
         var start = new DateTimeOffset(2026, 11, 16, 14, 30, 0, TimeSpan.FromHours(8));
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        return new(SeasonalCatalog.Bundled(), () => start + elapsed.Elapsed, preferences.Read(), preferences.Save);
+        return new(SeasonalCatalog.Bundled(), () => start + elapsed.Elapsed, preferences.Read(), preferences.Save, false,
+            SeasonalCompletionLedger.InMemory(), new SeasonalCoverSource(AppContext.BaseDirectory, allowRemote: false));
     }
     public PreviewWindow()
     {

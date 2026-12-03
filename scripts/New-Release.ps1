@@ -91,7 +91,7 @@ New-Item -ItemType Directory -Force -Path $stagePath | Out-Null
 
 $catalogPath = Join-Path $repositoryRoot 'src\LazyForza.Storage\Assets\PlaygroundOfficialTracks.json.gz'
 $catalogHash = (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash
-$expectedCatalogHash = '463A49C49566820577BC4FDFE786C83ADFA4F8B9AEC589251D18D4F0D053BF14'
+$expectedCatalogHash = '518D352977FE786DA0D7D18A36DB7D0C251DF85A467EB4EFABB4672D0DC9DD17'
 if ($catalogHash -ne $expectedCatalogHash) {
     throw "Embedded official track catalog hash mismatch. Expected $expectedCatalogHash, found $catalogHash."
 }
@@ -152,9 +152,9 @@ $buildInfo = @(
     "LazyForza $Version"
     "Runtime: $Runtime self-contained"
     "BuiltUtc: $([DateTimeOffset]::UtcNow.ToString('O'))"
-    "OfficialTrackCatalog: 2026.11.03.1"
+    "OfficialTrackCatalog: 2026.12.03.1"
     "OfficialTrackCatalogSha256: $catalogHash"
-    "OfficialTracks: 88"
+    "OfficialTracks: 89"
     "VehicleNameCatalogRevision: $($vehicleCatalog.Revision)"
     "VehicleNameCatalogUpdatedUtc: $($vehicleCatalog.UpdatedAtUtc)"
     "VehicleNameCatalogCount: $($vehicleCatalog.VehicleCount)"

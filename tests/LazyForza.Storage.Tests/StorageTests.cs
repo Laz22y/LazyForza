@@ -752,10 +752,10 @@ public sealed class StorageTests
         {
             using var store = new LazyForzaStore(path);
             var firstImport = PlaygroundOfficialTrackCatalog.EnsureImported(store);
-            Assert.AreEqual("2026.11.03.1", firstImport.Version);
-            Assert.AreEqual(88, firstImport.TotalTracks);
-            Assert.AreEqual(88, firstImport.ImportedTracks);
-            Assert.AreEqual(88, store.CountTracks(TrackCatalogKind.PlaygroundOfficial));
+            Assert.AreEqual("2026.12.03.1", firstImport.Version);
+            Assert.AreEqual(89, firstImport.TotalTracks);
+            Assert.AreEqual(89, firstImport.ImportedTracks);
+            Assert.AreEqual(89, store.CountTracks(TrackCatalogKind.PlaygroundOfficial));
 
             var official = store.ListTracks()
                 .First(track => track.CatalogKind == TrackCatalogKind.PlaygroundOfficial);
@@ -786,13 +786,21 @@ public sealed class StorageTests
             Assert.AreEqual("街头", shuto.Category);
             Assert.AreEqual(TrackLayoutKind.PointToPoint, shuto.LayoutKind);
 
+            var yukimi = store.LoadTrack(Guid.Parse("efb3b191-cc05-4c12-9fc7-e957ec25479b"));
+            Assert.IsNotNull(yukimi);
+            Assert.AreEqual("雪见环道赛", yukimi.Value.Track.Name);
+            Assert.AreEqual("公路", yukimi.Value.Track.Category);
+            Assert.AreEqual(TrackLayoutKind.Circuit, yukimi.Value.Track.LayoutKind);
+            Assert.AreEqual(335, yukimi.Value.Track.Points.Count);
+            Assert.AreEqual(5, yukimi.Value.Sectors.Count);
+
             Assert.ThrowsExactly<InvalidOperationException>(() => store.RenameTrack(official.Id, "不可修改"));
             Assert.ThrowsExactly<InvalidOperationException>(() => store.DeleteTrack(official.Id));
             Assert.IsNotNull(store.LoadTrack(official.Id));
 
             var secondImport = PlaygroundOfficialTrackCatalog.EnsureImported(store);
             Assert.AreEqual(0, secondImport.ImportedTracks);
-            Assert.AreEqual(88, store.CountTracks(TrackCatalogKind.PlaygroundOfficial));
+            Assert.AreEqual(89, store.CountTracks(TrackCatalogKind.PlaygroundOfficial));
         }
         finally
         {

@@ -20,7 +20,7 @@ public sealed partial class SeasonalPage
     private readonly UniformGrid rewardCells = new();
     private readonly Grid monthlyCells = new();
     private SeasonSelector tabs = null!;
-    private SeasonalPicker history = null!;
+    private SeasonalSeriesButton history = null!;
     private SeasonalPicker unitPicker = null!;
     private PreviewCard rewards = null!;
     private PreviewCard monthlyRivals = null!;
@@ -65,22 +65,23 @@ public sealed partial class SeasonalPage
         Position(heading, 0, 0, 403, 46);
         if (wide)
         {
-            Position(tabs, 406, 0, 374, 42);
-            Position(seasonCountdown, 794, 0, 240, 42);
+            Position(tabs, 400, 0, 370, 42);
+            Position(seasonCountdown, 776, 0, 192, 42);
+            Position(history, boardWidth - 318, 0, 212, 48);
         }
         else if (narrow)
         {
-            Position(tabs, 0, 54, 365, 42);
-            Position(seasonCountdown, 407, 0, boardWidth - 407, 42);
+            Position(tabs, 0, 54, 331, 42);
+            Position(seasonCountdown, 340, 54, 187, 42);
+            Position(history, boardWidth - 196, 0, 196, 48);
         }
         else
         {
             Position(tabs, 0, 54, 374, 42);
             Position(seasonCountdown, 390, 54, 244, 42);
+            Position(history, boardWidth - 306, 0, 200, 48);
         }
-        var pickerY = narrow ? 54 : 0;
-        Position(history, boardWidth - 251, pickerY, 145, 42);
-        Position(unitPicker, boardWidth - 94, pickerY, 94, 42);
+        Position(unitPicker, boardWidth - 94, narrow ? 54 : 0, 94, 42);
 
         rewardCells.Columns = wide ? 4 : 2;
         for (var i = 0; i < rewardCells.Children.Count; i++)

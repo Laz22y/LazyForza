@@ -12,6 +12,7 @@ namespace LazyForza.Seasonal;
 public sealed partial class SeasonalPage : UserControl
 {
     private readonly SeasonalCatalog catalog;
+    private readonly SeasonalCoverSource? covers;
     private readonly Func<DateTimeOffset> clock;
     private readonly Action<SeasonalUnitSystem> saveUnits;
     private readonly bool english;
@@ -40,9 +41,10 @@ public sealed partial class SeasonalPage : UserControl
         : this(catalog, clock, units, saveUnits, english, SeasonalCompletionLedger.InMemory()) { }
 
     internal SeasonalPage(SeasonalCatalog catalog, Func<DateTimeOffset> clock, SeasonalUnitSystem units,
-        Action<SeasonalUnitSystem> saveUnits, bool english, SeasonalCompletionLedger completion)
+        Action<SeasonalUnitSystem> saveUnits, bool english, SeasonalCompletionLedger completion, SeasonalCoverSource? covers = null)
     {
         this.catalog = catalog;
+        this.covers = covers;
         this.clock = clock;
         this.units = units;
         this.saveUnits = saveUnits;
@@ -104,10 +106,26 @@ public sealed partial class SeasonalPage : UserControl
     {
         var selected = catalog.Series.FirstOrDefault(s => s.Number == seriesNumber);
         if (selected is null || (uint)seasonIndex >= selected.Seasons.Length) return;
-        if (series == selected && season == seasonIndex) return;
         var current = catalog.SelectAt(Now);
         followCurrent = selected == current.Series && seasonIndex == current.Season;
         ChangeSeason(selected, seasonIndex);
+    }
+
+    private void SelectSeries(int number)
+    {
+        if (catalog.ActiveAt(Now) is { } current && current.Series.Number == number)
+            Select(number, current.Season);
+        else if (series.Number != number)
+            Select(number, (int)SeasonalScope.Summer);
+    }
+
+    internal SeasonalSeriesGallery CreateSeriesGallery(Window owner)
+    {
+        var gallery = new SeasonalSeriesGallery(owner, catalog.Series, series.Number, catalog.ActiveAt(Now)?.Series.Number,
+            english, item => SeasonalProgress.ScoreSeries(item, completion), SelectSeries, covers);
+        gallery.Loaded += (_, _) => completion.Changed += gallery.UpdateScores;
+        gallery.Closed += (_, _) => completion.Changed -= gallery.UpdateScores;
+        return gallery;
     }
 
     private void ChangeSeason(SeasonalSeries selected, int seasonIndex)
@@ -191,16 +209,7 @@ public sealed partial class SeasonalPage : UserControl
         At(heading, Icon("trophy", 31), 0, 3, 32, 32);
         At(heading, Text(L("季节赛", "Playlist"), 28, bold: true), 51, 0, 114, 42);
         At(heading, new Border { Background = Brush("#49616B") }, 170, 9, 1, 25);
-        var seriesTitle = ChangingText(() => series.Title(english) + $" · S{series.Number:00}", 20);
-        var titleFit = new Viewbox
-        {
-            Stretch = Stretch.Uniform,
-            StretchDirection = StretchDirection.DownOnly,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Child = seriesTitle
-        };
-        At(heading, titleFit, 196, -2, 206, 27);
-        var seriesTime = Text("", 15, Muted); At(heading, seriesTime, 196, 24, 207, 22);
+        var seriesTime = Text("", 15, Muted); At(heading, seriesTime, 187, 3, 212, 34);
         BindClock(seriesTime, () => seriesTime.Text = Period(series.Seasons[0].Start, series.Seasons[^1].End, L("系列", "Series")));
         tabs = new SeasonSelector(season, index => Select(series.Number, index), english);
         boardUpdates.Add(animate => tabs.Select(season, animate));
@@ -215,23 +224,17 @@ public sealed partial class SeasonalPage : UserControl
         Grid.SetColumn(timeFit, 2); seasonCountdown.Children.Add(timeFit);
         layout.Children.Add(seasonCountdown);
         BindClock(seasonTime, () => seasonTime.Text = Period(board.Start, board.End, L("本季", "Season"), precise: true));
-        var historyLabel = L("历史系列", "History");
-        var seriesOptions = catalog.Series.Reverse().Select((item, index) =>
+        history = new SeasonalSeriesButton(english, covers);
+        void UpdateSeriesButton() => history.ShowSeries(series, catalog.ActiveAt(Now)?.Series == series, english);
+        BindClock(history, UpdateSeriesButton);
+        history.Click += (_, _) =>
         {
-            var code = $"S{item.Number:00}";
-            var title = item.Title(english);
-            return new SeasonalPicker.Option(item.Number, code, title, index == 0 ? historyLabel : code, title);
-        });
-        history = new SeasonalPicker(seriesOptions, historyLabel, 238, showSeriesIcon: true)
-        {
-            Name = "SeriesPicker",
-            SelectedValue = series.Number
+            if (Window.GetWindow(this) is not { IsVisible: true } owner) return;
+            foreach (var route in RoutePreviewButton.Descendants(layout).OfType<RoutePreviewButton>()) route.Close(immediate: true);
+            CreateSeriesGallery(owner).ShowDialog();
+            history.RefreshCover(series);
+            if (history.IsVisible) history.Focus();
         };
-        history.SelectionChanged += (_, _) =>
-        {
-            if (history.SelectedValue is int number) Select(number, season);
-        };
-        boardUpdates.Add(_ => history.SelectedValue = series.Number);
         layout.Children.Add(history);
         var metric = L("公制", "Metric");
         var imperial = L("英制", "Imperial");
@@ -264,7 +267,7 @@ public sealed partial class SeasonalPage : UserControl
         return label + (now < start ? L("距开始 ", " starts in ") : L("剩余 ", " left ")) + duration;
     }
 
-    private static string DateRange(DateTimeOffset start, DateTimeOffset end) =>
+    internal static string DateRange(DateTimeOffset start, DateTimeOffset end) =>
         start.Year == end.Year
             ? FormattableString.Invariant($"{start:yyyy.MM.dd} — {end:MM.dd}")
             : FormattableString.Invariant($"{start:yyyy.MM.dd} — {end:yyyy.MM.dd}");

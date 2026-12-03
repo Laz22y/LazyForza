@@ -8,11 +8,19 @@
 
 1. 从官方表获取新系列四季的活动、车辆要求、路线、奖励和日期。逐项核对分值和奖励门槛。活动表缺失的分值使用官方积分表或可核对的游戏截图补齐。保留来源链接，等所需字段齐全后再发布。[Forza 官方季节赛表](https://forza.net/fh6playlists)
 2. 在 `catalog.json` 末尾追加完整系列，保留旧系列、活动 ID 与用于识别的英文名称。用官方时区填写四周起止时间，按解锁顺序填七项每日挑战。逐条对齐简中路线名称，保留英文路线顺序和特技目标的原单位。[目录](../../src/LazyForza.App/Seasonal/catalog.json) · [官方赛道库](../PLAYGROUND_OFFICIAL_TRACK_CATALOG.md)
-3. 按来源核对四周总分和系列总分，在 `SeasonalCatalogTests.BundledPointsMatchWeeklyAndSeriesTotals` 增加一行。运行 `./scripts/Test-Client.ps1 -Project Integration -Configuration Release -Filter 'FullyQualifiedName~SeasonalCatalogTests'`。在隔离数据目录中检查新系列首日、最后一日、历史切换和每月劲敌分摊。
-4. 获得数据发布授权后，在 PowerShell 7 使用有权限的 GitHub CLI 登录和 GitCode 写入凭据。通过进程环境变量 `LAZYFORZA_GITCODE_TOKEN` 安全传入 GitCode 凭据，运行 `./scripts/Sync-SeasonalCatalog.ps1 -Publish`。脚本只同步组件仓库的 `seasonal/v1/catalog.json`，已相同的镜像会跳过写入。
-5. 运行 `./scripts/Sync-SeasonalCatalog.ps1`，确认匿名读取的两份内容与本地文件 SHA-256 相同。若一个镜像失败，修复后重跑。需要回退修订时，从组件仓库历史取已校验的内容，合入当前完整目录以保留系列覆盖和既有活动 ID，再同步两端。新版客户端发行时继续内置最新快照。
+3. 按来源核对四周总分和系列总分，在 `SeasonalCatalogTests.BundledPointsMatchWeeklyAndSeriesTotals` 增加一行。运行 `./scripts/Test-Client.ps1 -Project Integration -Configuration Release -Filter 'FullyQualifiedName~SeasonalCatalogTests'`。有封面时按下文准备资源，运行 `./scripts/Sync-SeasonalCatalog.ps1 -ValidateOnly` 检查本地数据。在隔离数据目录检查新系列首日、最后一日、历史切换和每月劲敌分摊。
+4. 获得数据发布授权后，在 PowerShell 7 使用有权限的 GitHub CLI 登录和 GitCode 写入凭据。通过进程环境变量 `LAZYFORZA_GITCODE_TOKEN` 安全传入 GitCode 凭据，运行 `./scripts/Sync-SeasonalCatalog.ps1 -Publish`。脚本先同步并验证两个镜像的封面，再更新 `seasonal/v1/catalog.json`。内容相同的文件会跳过写入。
+5. 运行 `./scripts/Sync-SeasonalCatalog.ps1`，确认目录和封面在两个镜像的匿名读取结果均与本地文件 SHA-256 相同。若一个镜像失败，修复后重跑。回退修订时，合入当前完整目录以保留系列覆盖和既有活动 ID，保留旧封面文件供缓存中的旧目录继续使用，再同步两端。新版客户端发行时继续内置最新活动快照。
 
-两端 Contents API 返回 Base64 内容和字节数。每次更新后确认两端都返回完整的内联内容。客户端限制目录为 8 MiB，并拒绝缺少已知历史或缩短覆盖期的线上目录。用户完成记录留在本地数据库。[GitCode 接口](https://api.gitcode.com/api/v5/repos/Laz22y/LazyForza.Components/contents/seasonal/v1/catalog.json?ref=main) · [GitHub 接口](https://api.github.com/repos/Laz22y/LazyForza.Components/contents/seasonal/v1/catalog.json?ref=main)
+两端 Contents API 返回 Base64 内容和字节数。同步脚本将单份目录限制为 1 MiB，以保持 GitHub 内联响应和旧客户端兼容。客户端目录读取上限仍为 8 MiB，并拒绝缺少已知历史或缩短覆盖期的线上目录。用户完成记录留在本地数据库。[GitCode 接口](https://api.gitcode.com/api/v5/repos/Laz22y/LazyForza.Components/contents/seasonal/v1/catalog.json?ref=main) · [GitHub Contents API](https://docs.github.com/en/rest/repos/contents?apiVersion=2022-11-28#get-repository-content)
+
+## 系列封面
+
+从对应的官方系列公告取图，保存为 `datasets/seasonal/covers/Sxx.jpg`。使用 768 × 432 的 JPEG，单图上限为 256 KiB。用 `Get-FileHash -Algorithm SHA256` 计算文件散列，将其填入对应系列的 `coverSha256`。同步脚本根据系列编号和散列生成镜像路径 `seasonal/v1/covers/Sxx-<sha256>.jpg`。替换封面会生成新路径，已缓存的旧目录仍可读取它引用的版本。S01 使用 Furai 公告主图，S02–S07 使用各自的系列主视觉。[S01 官方公告](https://forza.net/news/forza-horizon-6-series-1) · [S07 官方公告](https://forza.net/news/forza-horizon-6-series-7)
+
+新版客户端打开季节赛页或系列切换器时按需读取封面。Live 模式先读数据目录 `Seasonal/covers/Sxx.jpg`，再依次尝试 GitCode 和 GitHub。图片通过散列、格式和尺寸校验后原子写入缓存。离线、Simulator 和 Replay 使用与当前目录散列匹配的本地图片。缺图、无引用、镜像失败或校验失败时显示渐变占位，活动与本地积分继续可用。独立预览工具从数据集复制本地测试图片。客户端包体保留目录快照与封面引用，封面图片作为季节赛更新文件分发。
+
+目录格式仍为 v1。正式 1.6.1 会忽略可选的 `coverSha256`，继续使用同一路径加载活动。支持封面显示需使用新版客户端。
 
 ## JSON v1
 
@@ -21,7 +29,7 @@
 | 层级 | 内容 |
 | --- | --- |
 | 根对象 | `schemaVersion` 当前为整数 1。`series` 至少包含一个系列。 |
-| 系列 | `number` 为唯一正整数，可不连续。`name` 为名称，可选 `englishName`。`shared` 保存系列奖励、每月劲敌、徽章等。`seasons` 按夏、秋、冬、春排列。 |
+| 系列 | `number` 为唯一正整数，可不连续。`name` 为名称，可选 `englishName` 和封面散列 `coverSha256`。`shared` 保存系列奖励、每月劲敌、徽章等。`seasons` 按夏、秋、冬、春排列。 |
 | 季节 | `start`、`end` 为带明确时区偏移或 Z 的 ISO 8601 时间戳，生效区间包含开始、不含结束。系列内四季首尾相接，各系列之间可有空档。`events` 可为空数组。 |
 | 活动 | 必填 `type`、`name`。`type` 沿用官方表格分类，如 `Championship`、`Daily Challenge`。`requirement`、`reward` 为显示文字。 |
 | 数值与图标 | 计分活动必须提供正整数 `points`，赛季和系列奖励必须提供正整数 `threshold`。每月劲敌仅列在 `shared`，四季共用同一条完成记录。`points` 写整个系列的分值，由客户端均分到四季。徽章、社区赠礼和历史奖励无需活动积分。`rewardKind` 支持 `car`、`cr`、`shirt`、`emote`、`horn`、`badge`、`wheel` 和通用 `info`。 |

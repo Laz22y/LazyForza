@@ -1,7 +1,10 @@
 using LazyForza.Seasonal;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
 using LazyForza.SeasonalPreview;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static LazyForza.SeasonalPreview.Tests.RefreshTransitionTests;
@@ -43,13 +46,10 @@ public sealed class SeasonalPageRefreshTests
         host.Children.Add(page);
         PumpUntil(() => Texts(page).Any(t => t.Text == "Championship"));
         Assert.IsTrue(Texts(page).Any(t => t.Text == "Alpine sprint"));
-        var pickers = Descendants<SeasonalPicker>(page);
-        var history = pickers.Single(p => p.Name == "SeriesPicker");
-        var picker = pickers.Single(p => p.Name == "UnitPicker");
-        var historyIcon = (FrameworkElement)history.Template.FindName("TriggerIcon", history);
-        var unitIcon = (FrameworkElement)picker.Template.FindName("TriggerIcon", picker);
-        Assert.AreEqual(Visibility.Visible, historyIcon.Visibility);
-        Assert.AreEqual(Visibility.Collapsed, unitIcon.Visibility);
+        var history = Descendants<SeasonalSeriesButton>(page).Single();
+        var picker = Descendants<SeasonalPicker>(page).Single(p => p.Name == "UnitPicker");
+        Assert.IsTrue(Texts(history).Any(t => t.Text == "S30 · Next"));
+        Assert.IsFalse(Descendants<Border>(history).Any(border => border.Background is ImageBrush));
         Assert.AreEqual(SeasonalUnitSystem.Metric, picker.SelectedValue);
         Assert.IsNull(saved);
         picker.SelectedValue = SeasonalUnitSystem.Imperial;
@@ -61,6 +61,132 @@ public sealed class SeasonalPageRefreshTests
         Assert.AreEqual(SeasonalUnitSystem.Imperial, saved);
         page.Select(30, 1);
         Assert.IsFalse(Texts(page).Any(t => t.Text == "Alpine sprint"));
+    });
+
+    [TestMethod]
+    public void SeriesGalleryUsesRecordedPointsAndOpensHistoryInSummer() => InWindow((window, host) =>
+    {
+        window.Width = 960;
+        window.Height = 640;
+        var catalog = SeasonalCatalog.Bundled();
+        var active = catalog.Series[^1];
+        var previous = catalog.Series[^2];
+        var now = active.Seasons[1].Start.AddDays(1);
+        var ledger = SeasonalCompletionLedger.InMemory();
+        var summer = previous.Seasons[0];
+        var recorded = SeasonalProgress.Bind(summer.Events, previous.Number, SeasonalScope.Summer, summer.Start)
+            .First(item => item.ProgressKey.HasValue);
+        ledger.Set([recorded.ProgressKey!.Value], true, now);
+        var covers = new SeasonalCoverSource(AppContext.BaseDirectory, allowRemote: false);
+        var page = new SeasonalPage(catalog, () => now, SeasonalUnitSystem.Metric, _ => { }, true, ledger, covers);
+        var blue = new SolidColorBrush(Colors.DeepSkyBlue);
+        window.Resources["AccentBrush"] = blue;
+        host.Children.Add(page);
+        PumpUntil(() => Descendants<SeasonalSeriesButton>(page).Any(button => button.IsLoaded));
+        var launcher = Descendants<SeasonalSeriesButton>(page).Single();
+        var sweep = Descendants<Rectangle>(launcher).Single(e => e.Name == "SeriesSweep");
+        Assert.AreSame(blue, sweep.Fill);
+        blue.Color = Colors.MediumPurple;
+        Assert.AreEqual(Colors.MediumPurple, ((SolidColorBrush)sweep.Fill).Color);
+        var green = new SolidColorBrush(Colors.MediumSeaGreen);
+        window.Resources["AccentBrush"] = green;
+        Assert.AreSame(green, sweep.Fill);
+        PumpUntil(() => Descendants<Border>(launcher).Any(border => border.Background is ImageBrush));
+        Assert.AreEqual("Autumn", SelectedSeason());
+
+        Choose(previous.Number, card =>
+        {
+            var score = SeasonalProgress.ScoreSeries(previous, ledger);
+            Assert.AreEqual((long)recorded.Points!.Value, score.Points);
+            Assert.IsTrue(Texts(card).Any(t => t.Text == $"{score.Points} / {score.TotalPoints}"));
+            PumpUntil(() => Descendants<Border>(card).Any(border => border.Background is ImageBrush));
+        });
+        Assert.AreEqual("Summer", SelectedSeason());
+        page.Select(previous.Number, 2);
+        Assert.AreEqual("Winter", SelectedSeason());
+        Choose(active.Number);
+        Assert.AreEqual("Autumn", SelectedSeason());
+
+        string SelectedSeason() => AutomationProperties.GetName(Descendants<Button>(page)
+            .Single(button => AutomationProperties.GetItemStatus(button) == "Selected"));
+
+        void Choose(int number, Action<Button>? inspect = null)
+        {
+            var selection = window.Dispatcher.InvokeAsync(() =>
+            {
+                var gallery = window.OwnedWindows.OfType<SeasonalSeriesGallery>().Single();
+                try
+                {
+                    var card = Descendants<Button>(gallery.Surface).Single(b => b.Tag is int value && value == number);
+                    inspect?.Invoke(card);
+                    card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                finally { if (gallery.IsVisible) gallery.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            launcher.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => selection.Task.IsCompleted);
+            selection.Task.GetAwaiter().GetResult();
+        }
+    });
+
+    [TestMethod]
+    public void SeriesGalleryHighlightsViewingAndColorsFullScoresGold() => InWindow((window, _) =>
+    {
+        var sample = SeasonalCatalog.Bundled().Series.Take(3).ToArray();
+        var viewing = sample[0].Number;
+        var active = sample[1].Number;
+        var empty = sample[2].Number;
+        var scores = new Dictionary<int, SeasonalScore> { [viewing] = new(4, 5), [active] = new(5, 5), [empty] = new(0, 0) };
+        var gallery = new SeasonalSeriesGallery(window, sample, viewing, active, true, item => scores[item.Number], _ => { });
+        var accent = new SolidColorBrush(Colors.MediumPurple);
+        gallery.Resources["AccentBrush"] = accent;
+        gallery.Show();
+        try
+        {
+            PumpUntil(() => Descendants<Button>(gallery.Surface).Count(card => card.Tag is int) == sample.Length);
+            var viewingCard = Card(viewing);
+            Assert.AreEqual("Viewing", AutomationProperties.GetItemStatus(viewingCard));
+            Assert.IsTrue(Descendants<System.Windows.Shapes.Path>(viewingCard).Any(path => path.Name == "ViewingSeriesIcon"));
+            Assert.IsFalse(Texts(viewingCard).Any(text => text.Text.Contains('✓')));
+            Assert.IsFalse(Descendants<System.Windows.Shapes.Path>(Card(active)).Any(path => path.Name == "ViewingSeriesIcon"));
+            Assert.IsTrue(Texts(Card(active)).Any(text => text.Text == "Active"));
+
+            var viewingEdge = Edge(viewing);
+            var activeEdge = Edge(active);
+            var hoverEdge = Edge(empty);
+            Assert.AreSame(accent, viewingEdge.BorderBrush);
+            Assert.AreEqual(hoverEdge.BorderThickness, activeEdge.BorderThickness);
+            Assert.IsTrue(viewingEdge.BorderThickness.Left > hoverEdge.BorderThickness.Left);
+            var glow = Descendants<Border>(viewingCard).Single(border => border.Name == "ViewingSeriesGlow");
+            Assert.AreSame(accent, glow.BorderBrush);
+            Assert.IsFalse(Descendants<Border>(Card(active)).Any(border => border.Name == "ViewingSeriesGlow"));
+            Card(empty).RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0)
+                { RoutedEvent = System.Windows.Input.Mouse.MouseEnterEvent });
+            Assert.IsTrue(viewingEdge.Opacity > activeEdge.Opacity && viewingEdge.Opacity > hoverEdge.Opacity && hoverEdge.Opacity > 0);
+
+            var rail = Rail(viewing);
+            var points = Texts(viewingCard).Single(text => text.Text == "4 / 5");
+            var gold = Color.FromRgb(243, 201, 95);
+            Assert.AreSame(accent, rail.Foreground);
+            Assert.AreSame(accent, points.Foreground);
+            Assert.AreEqual(gold, ((SolidColorBrush)Rail(active).Foreground).Color);
+            Assert.AreEqual(gold, ((SolidColorBrush)Texts(Card(active)).Single(text => text.Text == "5 / 5").Foreground).Color);
+            Assert.AreNotEqual(gold, ((SolidColorBrush)Rail(empty).Foreground).Color);
+            Assert.AreNotEqual(gold, ((SolidColorBrush)Texts(Card(empty)).Single(text => text.Text == "0 / 0").Foreground).Color);
+            scores[viewing] = new(5, 5);
+            gallery.UpdateScores();
+            Assert.AreEqual(gold, ((SolidColorBrush)rail.Foreground).Color);
+            Assert.AreEqual(gold, ((SolidColorBrush)points.Foreground).Color);
+            scores[viewing] = new(4, 5);
+            gallery.UpdateScores();
+            Assert.AreSame(accent, rail.Foreground);
+            Assert.AreSame(accent, points.Foreground);
+        }
+        finally { gallery.Close(); }
+
+        Button Card(int number) => Descendants<Button>(gallery.Surface).Single(card => card.Tag is int value && value == number);
+        ProgressBar Rail(int number) => Descendants<ProgressBar>(Card(number)).Single();
+        Border Edge(int number) => Descendants<Border>(Card(number)).Single(border => border.Name == "SeriesHighlight");
     });
 
     [TestMethod]

@@ -34,8 +34,7 @@ public sealed partial class SeasonalPage
         lastAvailable = Activities().Count(IsAvailable);
         selection.RemoveWhere(completion.IsComplete);
         weekScore = SeasonalProgress.ScoreWeek(board, completion);
-        seriesScore = SeasonalProgress.Score(board.Shared.Concat(
-            series.Seasons.SelectMany((week, index) => SeasonalProgress.Bind(week.Events, series.Number, (SeasonalScope)index, week.Start))), completion);
+        seriesScore = SeasonalProgress.ScoreSeries(series, completion);
         ProgressChanged?.Invoke();
     }
 

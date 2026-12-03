@@ -1,16 +1,24 @@
 # Playground 官方赛事目录
 
-LazyForza 将玩家通过 FH6 官方 UDP Data Out 实际录入的官方赛事轨迹作为程序必要数据内置。目录不包含表演赛、腕带赛，也不把模拟器或旧测试路线伪装成官方赛事。
+LazyForza 的官方赛事轨迹来自玩家通过 FH6 官方 UDP Data Out 实际录入。程序提供内置兜底目录，支持独立在线更新。收录范围为 Playground Games 的常规正式赛事。
 
 ## 当前目录
 
-- 目录版本：`2026.11.03.1`
-- 官方赛事：88 条
-- 轨迹点：123,709 个
-- 分段：1,153 个
-- 类型：公路 24、街头 16、泥地 21、越野 19、山道 5、直线 3
+- 目录版本：`2026.12.03.1`
+- 官方赛事：89 条
+- 轨迹点：124,044 个
+- 分段：1,158 个
+- 类型：公路 25、街头 16、泥地 21、越野 19、山道 5、直线 3
 - 内置资源：`src/LazyForza.Storage/Assets/PlaygroundOfficialTracks.json.gz`
-- 资源 SHA-256：`463A49C49566820577BC4FDFE786C83ADFA4F8B9AEC589251D18D4F0D053BF14`
+- 资源 SHA-256：`518D352977FE786DA0D7D18A36DB7D0C251DF85A467EB4EFABB4672D0DC9DD17`
+
+`2026.12.03.1` 新增雪见环道赛。Playground Games 在 [Horizon Holidays 官方公告](https://forza.net/news/forza-horizon-6-series-8)中将 Yukimi Circuit 列为永久公路赛事。轨迹来自 2026-12-03 的本机 Live UDP 录入，保留原始赛道 ID、335 个轨迹点和 5 个分段。
+
+| 中文名 | 游戏内英文名 | 分类 / 布局 | 稳定 ID |
+| --- | --- | --- | --- |
+| 雪见环道赛 | Yukimi Circuit | 公路 / 环道 | `efb3b191-cc05-4c12-9fc7-e957ec25479b` |
+
+此前 88 条赛事记录保持不变。
 
 `2026.11.03.1` 新增以下赛事，名称和分类依据 [Playground Games 的 City Life 官方公告](https://forza.net/en-GB/news/forza-horizon-6-series-7)（2026-11-02）。轨迹来自 2026-11-03 的本机 Live UDP 录入，保留原始赛道 ID、几何和分段，不包含车辆、圈记录或个人设置。
 
@@ -46,3 +54,16 @@ dotnet run --project tools\LazyForza.TrackCatalogTool -- export <lazyforza.db> s
 ```powershell
 dotnet run --project tools\LazyForza.TrackCatalogTool -- append <snapshot.db> <catalog.json.gz> <YYYY.MM.DD.revision> <track-id> [track-id...]
 ```
+
+## 独立发布
+
+从两个镜像上一份已验证的目录追加路线路径，提供核对过的英文名。首次发布可使用内置目录作为基础。独立目录保持覆盖已有官方赛道，并保留各赛道的 ID、几何和分段。校对使用者原始数据后运行 `CatalogAudit`。
+
+```powershell
+dotnet run --project tools\LazyForza.TrackCatalogTool -- append-online <snapshot.db> <published-base.json.gz> <next.json.gz> <YYYY.MM.DD.revision> <track-id> '<English name>'
+dotnet run --project tools\LazyForza.TrackCatalogTool -- prepare-release <next.json.gz> <output-directory>
+```
+
+将生成的 `PlaygroundOfficialTracks.json.gz` 上传到配套仓库 `Laz22y/LazyForza.Components` 两端的 `official-tracks-<目录版本>` Release。验证两端匿名下载的大小与 SHA-256 均匹配后，再把生成的 `manifest.json` 同步到两端 `main` 的 `track-catalog/v1/manifest.json`。已发布版本的附件保持固定，修订另用新版本号。
+
+客户端启动时检查两端清单，采用较新的有效版本。用户确认后下载附件，校验并原子写入数据目录 `Cache/official-tracks.zip`。下次启动在构造圈速模块前，通过同一个 SQLite 事务导入赛道和英文名称并记录目录版本。下载或导入失败可继续使用已安装目录。已安装的较新目录优先于内置快照，旧客户端随程序版本读取其内置目录。

@@ -109,6 +109,11 @@ internal sealed partial class MainWindow
                 case WhatsNewAction.OpenSeasonal:
                     NavigateToPage(SeasonalPageId);
                     break;
+                case WhatsNewAction.OpenOfficialTrackCatalog:
+                    selectedSettingsCategory = SettingsCategory.Maintenance;
+                    revealOfficialTrackSettings = true;
+                    NavigateToPage(8);
+                    break;
                 case WhatsNewAction.OpenMap:
                 case WhatsNewAction.OpenDrivingSummary:
                     showMapSummary = window.SelectedAction == WhatsNewAction.OpenDrivingSummary;

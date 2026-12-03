@@ -33,6 +33,7 @@ internal sealed partial class MainWindow : Window
     private const int MapPageId = 11;
     private const int SeasonalPageId = 12;
     private readonly ISeasonalCatalogSource seasonalSource;
+    private readonly SeasonalCoverSource seasonalCovers;
     private readonly SeasonalCompletionLedger seasonalCompletion;
     private Task<SeasonalCatalog>? seasonalCatalog;
     private const string MapIconData = "M 3 5 L 9 3 L 15 5 L 21 3 L 21 19 L 15 21 L 9 19 L 3 21 Z M 9 3 L 9 19 M 15 5 L 15 21";
@@ -112,7 +113,8 @@ internal sealed partial class MainWindow : Window
         StartupProfileStore startupProfileStore,
         VehicleNameUpdateManager? vehicleNameUpdates = null,
         FootprintRecorder? footprints = null,
-        ISeasonalCatalogSource? seasonalSource = null)
+        ISeasonalCatalogSource? seasonalSource = null,
+        OfficialTrackCatalogUpdateManager? trackCatalogUpdates = null)
     {
         this.moduleManager = moduleManager;
         this.telemetry = telemetry;
@@ -127,6 +129,7 @@ internal sealed partial class MainWindow : Window
         this.seasonalSource = seasonalSource ?? (sourceKind == TelemetrySourceKind.Live
             ? new HostedSeasonalCatalogSource(directories.Root)
             : new LocalSeasonalCatalogSource(directories.Root));
+        seasonalCovers = new(directories.Root, sourceKind == TelemetrySourceKind.Live, lifetimeCancellation.Token);
         this.recorder = recorder;
         this.sourceKind = sourceKind;
         WireSeasonalFinish();
@@ -135,6 +138,7 @@ internal sealed partial class MainWindow : Window
         this.moduleActivation = moduleActivation;
         this.startupProfileStore = startupProfileStore;
         this.vehicleNameUpdates = vehicleNameUpdates ?? new VehicleNameUpdateManager(store, directories);
+        this.trackCatalogUpdates = trackCatalogUpdates ?? new OfficialTrackCatalogUpdateManager(store, directories);
         VehicleNameCatalog.Activate(this.vehicleNameUpdates.Snapshot);
         showDiagnosticsNavigation = bool.TryParse(
             store.GetAppSetting(ShowDiagnosticsNavigationSetting),
@@ -178,6 +182,7 @@ internal sealed partial class MainWindow : Window
             refreshTimer.Stop();
             lifetimeCancellation.Cancel();
             this.vehicleNameUpdates.Dispose();
+            this.trackCatalogUpdates.Dispose();
             lifetimeCancellation.Dispose();
         };
     }
@@ -735,6 +740,7 @@ internal sealed partial class MainWindow : Window
         refreshVisiblePage = null;
         mapWorkspace?.Dispose(); mapWorkspace = null;
         refreshVehicleNameSettings = null;
+        refreshOfficialTrackSettings = null;
         refreshEngineerControls = null;
         engineerBroadcastPanel = null;
         refreshShiftControls = null;
@@ -774,7 +780,7 @@ internal sealed partial class MainWindow : Window
         var units = Enum.TryParse<SeasonalUnitSystem>(store.GetAppSetting(key), true, out var saved) && Enum.IsDefined(saved)
             ? saved : SeasonalUnitSystem.Metric;
         return new SeasonalPage(catalog, () => DateTimeOffset.UtcNow, units,
-            value => store.SetAppSetting(key, value.ToString()), AppLocalization.CurrentLanguage == "en", seasonalCompletion).CreateViewport();
+            value => store.SetAppSetting(key, value.ToString()), AppLocalization.CurrentLanguage == "en", seasonalCompletion, seasonalCovers).CreateViewport();
     }
 
     private UIElement CurrentCompetitionPage()
@@ -3381,6 +3387,7 @@ internal sealed partial class MainWindow : Window
 
         panel.Children.Add(BuildUpdateSettingsCard());
         panel.Children.Add(BuildVehicleNameSettingsCard());
+        panel.Children.Add(BuildOfficialTrackSettingsCard());
         panel.Children.Add(BuildMapResourceMaintenanceCard());
         panel.Children.Add(BuildDataProtectionSettings());
         return panel;

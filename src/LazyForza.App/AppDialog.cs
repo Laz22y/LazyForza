@@ -28,7 +28,8 @@ internal static class AppDialog
         string caption,
         string primaryText,
         string secondaryText,
-        MessageBoxImage icon)
+        MessageBoxImage icon,
+        string? ignoreText = null)
     {
         if (Application.Current is null)
             return System.Windows.MessageBox.Show(
@@ -38,15 +39,11 @@ internal static class AppDialog
                 MessageBoxButton.YesNo,
                 icon);
 
-        var dialog = new AppDialogWindow(
-            messageBoxText,
-            caption,
-            icon,
-            [
-                new DialogButtonSpec(secondaryText, MessageBoxResult.No, false),
-                new DialogButtonSpec(primaryText, MessageBoxResult.Yes, true)
-            ],
-            MessageBoxResult.No);
+        var buttons = new List<DialogButtonSpec>();
+        if (ignoreText is not null) buttons.Add(new(ignoreText, MessageBoxResult.Cancel, false));
+        buttons.Add(new(secondaryText, MessageBoxResult.No, false));
+        buttons.Add(new(primaryText, MessageBoxResult.Yes, true));
+        var dialog = new AppDialogWindow(messageBoxText, caption, icon, buttons, MessageBoxResult.No);
         AssignOwner(dialog, owner);
         _ = dialog.ShowDialog();
         return dialog.Result;

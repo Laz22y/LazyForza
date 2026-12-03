@@ -13,12 +13,9 @@ internal sealed partial class SeasonalPicker : ComboBox
     }
 
     public double PopupWidth { get; }
-    public Visibility SeriesIconVisibility { get; }
-
-    internal SeasonalPicker(IEnumerable<Option> options, string accessibleName, double popupWidth, bool showSeriesIcon = false)
+    internal SeasonalPicker(IEnumerable<Option> options, string accessibleName, double popupWidth)
     {
         PopupWidth = popupWidth;
-        SeriesIconVisibility = showSeriesIcon ? Visibility.Visible : Visibility.Collapsed;
         InitializeComponent();
         AutomationProperties.SetName(this, accessibleName);
         ItemsSource = options.ToArray();

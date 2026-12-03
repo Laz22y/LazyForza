@@ -8,6 +8,7 @@ internal enum WhatsNewAction
     ConfigureSeasonalFinish,
     PreviewSeasonalFinish,
     OpenSeasonal,
+    OpenOfficialTrackCatalog,
     ConfigureFormulaHud,
     OpenMap,
     OpenDrivingSummary,
@@ -36,6 +37,7 @@ internal static class WhatsNewCatalog
     // See docs/development/WHATS_NEW.md before preparing the next release.
     private static readonly (UpdateSemanticVersion Version, Func<bool, WhatsNewHighlight[]> Highlights)[] Releases =
     [
+        (UpdateSemanticVersion.Parse("1.6.2"), _ => Highlights162()),
         (UpdateSemanticVersion.Parse("1.6.1"), Highlights161),
         (UpdateSemanticVersion.Parse("1.6.1-formula-15"), Highlights161),
         (UpdateSemanticVersion.Parse("1.6.0"), _ => MapHighlights()),
@@ -77,6 +79,16 @@ internal static class WhatsNewCatalog
     // The original popup only offered the three cards from these two builds.
     internal static IEnumerable<string> LegacyShownIds(string version) =>
         version is "1.6.1" or "1.6.1-formula-15" ? ["seasonalFinish", "seasonalProgress", "formula"] : [];
+
+    private static WhatsNewHighlight[] Highlights162() =>
+    [
+        new("seasonalSeriesCovers", T("seasonalSeriesCovers.title", "按封面浏览季节赛"),
+            T("seasonalSeriesCovers.summary", "查看各系列的封面、日期和本地积分，打开历史系列时从夏季开始。"),
+            T("seasonalSeriesCovers.open", "打开季节赛"), WhatsNewAction.OpenSeasonal),
+        new("officialTrackCatalog", T("officialTrackCatalog.title", "官方赛道库独立更新"),
+            T("officialTrackCatalog.summary", "新赛道可独立下载，重启后便可使用，包括本次加入的雪见环道赛。"),
+            T("officialTrackCatalog.open", "打开官方赛道库"), WhatsNewAction.OpenOfficialTrackCatalog)
+    ];
 
     private static WhatsNewHighlight[] Highlights161(bool finishEnabled) =>
     [

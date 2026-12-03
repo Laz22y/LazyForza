@@ -63,7 +63,7 @@ public sealed class MapRouteLayerTests
     {
         var catalog = PlaygroundOfficialTrackCatalog.LoadEmbedded(); var map = Map();
         var layer = MapRouteLayer.Project(map, catalog.Tracks.Select(e => e.Track));
-        Assert.AreEqual("2026.11.03.1", catalog.Version); Assert.AreEqual(88, layer.Routes.Count); Assert.AreEqual(123709, layer.PointCount);
+        Assert.AreEqual("2026.12.03.1", catalog.Version); Assert.AreEqual(89, layer.Routes.Count); Assert.AreEqual(124044, layer.PointCount);
         Assert.AreEqual(6, layer.Routes.Select(r => r.Category).Distinct().Count());
         var outside = 0;
         for (var i = 0; i < catalog.Tracks.Count; i++)

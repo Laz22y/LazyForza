@@ -42,6 +42,12 @@ public sealed record SeasonalEvent
 public sealed record SeasonSchedule(DateTimeOffset Start, DateTimeOffset End, SeasonalEvent[] Events);
 public sealed record SeasonalSeries(int Number, string Name, SeasonSchedule[] Seasons, SeasonalEvent[] Shared, string? EnglishName = null)
 {
+    [JsonInclude]
+    internal JsonElement CoverSha256 { get; init; }
+
+    internal string? CoverHash => CoverSha256.ValueKind == JsonValueKind.String &&
+        CoverSha256.GetString() is { Length: 64 } hash && hash.All(char.IsAsciiHexDigit) ? hash.ToLowerInvariant() : null;
+
     internal string Title(bool english) => english ? EnglishName ?? Name : Name;
 }
 

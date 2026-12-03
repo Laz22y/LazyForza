@@ -72,12 +72,17 @@ internal sealed class VehicleNameUpdateWindow : AppWindow
     internal static string T(string zh, string en) => AppLocalization.CurrentLanguage == "en" ? en : zh;
 }
 
-internal sealed class VehicleNameDownloadWindow : AppWindow
+internal sealed class VehicleNameDownloadWindow(Window owner, CancellationTokenSource cancellation) : CatalogDownloadWindow(
+    owner, cancellation,
+    VehicleNameUpdateWindow.T("更新车辆名称库", "Updating vehicle names"),
+    VehicleNameUpdateWindow.T("正在下载并校验车辆名称…", "Downloading and validating vehicle names…"));
+
+internal class CatalogDownloadWindow : AppWindow
 {
-    internal VehicleNameDownloadWindow(Window owner, CancellationTokenSource cancellation)
+    internal CatalogDownloadWindow(Window owner, CancellationTokenSource cancellation, string title, string description)
     {
         Owner = owner;
-        Title = VehicleNameUpdateWindow.T("更新车辆名称库", "Updating vehicle names");
+        Title = title;
         Width = 460; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
@@ -85,9 +90,9 @@ internal sealed class VehicleNameDownloadWindow : AppWindow
         Foreground = (Brush)Application.Current.FindResource("TextBrush");
         FontFamily = new FontFamily("Microsoft YaHei UI");
         var panel = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
-        panel.Children.Add(new TextBlock { Text = VehicleNameUpdateWindow.T("更新车辆名称库", "Updating vehicle names"),
+        panel.Children.Add(new TextBlock { Text = title,
             TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold });
-        panel.Children.Add(new TextBlock { Text = VehicleNameUpdateWindow.T("正在下载并校验车辆名称…", "Downloading and validating vehicle names…"),
+        panel.Children.Add(new TextBlock { Text = description,
             TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)Application.Current.FindResource("MutedBrush"),
             Margin = new Thickness(0, 7, 0, 10) });
         var progress = new ProgressBar { IsIndeterminate = true, Height = 7, BorderThickness = new Thickness(0),

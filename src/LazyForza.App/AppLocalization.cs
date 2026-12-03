@@ -23,6 +23,9 @@ internal static class AppLocalization
 
     private static IReadOnlyDictionary<string, string> translations =
         new Dictionary<string, string>(StringComparer.Ordinal);
+    private static IReadOnlyDictionary<string, string> officialTrackNames = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    internal static void SetOfficialTrackNames(IReadOnlyDictionary<string, string> names) => officialTrackNames = names;
     private static readonly IReadOnlyDictionary<string, string> RaceServerLiteralTokens =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -319,6 +322,7 @@ internal static class AppLocalization
     public static string Literal(string text)
     {
         if (string.IsNullOrEmpty(text) || CurrentLanguage == StartupProfile.DefaultLanguage) return text;
+        if (officialTrackNames.TryGetValue(text, out var officialName)) return officialName;
         if (text.StartsWith("未命名路线 ", StringComparison.Ordinal)) return "Unnamed route " + text[6..];
         if (translations.TryGetValue($"literal:{text}", out var localized) &&
             !string.IsNullOrWhiteSpace(localized))

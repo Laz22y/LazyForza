@@ -16,6 +16,8 @@ internal sealed partial class MainWindow
         await CheckForUpdatesOnStartupAsync();
         if (checkVehicleNames && !lifetimeCancellation.IsCancellationRequested)
             await CheckVehicleNamesAsync(manual: false);
+        if (sourceKind == LazyForza.Domain.TelemetrySourceKind.Live && !lifetimeCancellation.IsCancellationRequested)
+            await CheckOfficialTracksAsync(manual: false);
         if (startupActivation is not null)
         {
             try { await startupActivation; }

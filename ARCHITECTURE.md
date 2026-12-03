@@ -51,6 +51,8 @@ EstateRaceModule <-> LazyForza.RaceServer protocol v2
 
 主程序由 `MapWorkspace` 装配足迹、总结和赛道页。`LazyForza.Maps` 提供坐标、区域、轨迹和地图包模型；`LazyForza.Maps.Wpf` 提供显示与交互。独立 MapVerify 复用这两层，地图采集与资源制作位于工具层。主程序地图页不提供地图 HUD。
 
+主程序的官方赛道库以独立清单和压缩快照发布。应用启动时通过 `OfficialTrackCatalogClient` 检查清单，用户确认后校验并缓存快照。重启时在构造圈速模块前导入可用的新修订，将赛道、英文名称和已应用版本写入同一个 SQLite 事务。同 ID 的已录入路线须保持原几何和分段，已安装目录在断网时可用。发布流程见[官方赛事目录](docs/PLAYGROUND_OFFICIAL_TRACK_CATALOG.md)。
+
 ### 资源与显示
 
 地图资源从配套仓库的 GitCode/GitHub Release 按需下载，也可离线导入；存放于数据目录的 `Maps`。`MapResourceManager` 在安装和打开时校验资源身份、大小与 SHA-256，完成后替换目标文件。主程序包不包含底图。

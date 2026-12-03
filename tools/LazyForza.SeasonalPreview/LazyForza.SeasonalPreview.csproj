@@ -8,10 +8,14 @@
   <ItemGroup>
     <InternalsVisibleTo Include="LazyForza.SeasonalPreview.Tests" />
     <Page Include="../../src/LazyForza.App/Themes/Controls.xaml" Link="Themes/Controls.xaml" />
+    <Compile Include="../../src/LazyForza.App/AppWindow.cs" Link="Themes/AppWindow.cs" />
+    <Compile Include="../../src/LazyForza.App/WindowTheme.cs" Link="Themes/WindowTheme.cs" />
     <Compile Include="../../src/LazyForza.App/RoundedContent.cs" Link="Themes/RoundedContent.cs" />
     <Resource Include="../../src/LazyForza.App/Assets/LazyForzaWordmark.png" Link="Assets/LazyForzaWordmark.png" />
     <Compile Include="../../src/LazyForza.App/Seasonal/*.cs" Link="Seasonal/%(Filename)%(Extension)" />
     <Page Include="../../src/LazyForza.App/Seasonal/SeasonalPicker.xaml" Link="Seasonal/SeasonalPicker.xaml" />
     <EmbeddedResource Include="../../src/LazyForza.App/Seasonal/catalog.json" LogicalName="LazyForza.Seasonal.Catalog" />
+    <None Include="../../datasets/seasonal/covers/*.jpg" Link="Seasonal/covers/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
 </Project>

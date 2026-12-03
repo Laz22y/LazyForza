@@ -1,57 +1,46 @@
 #requires -Version 7.0
-[CmdletBinding()]
-param([switch]$Publish)
+[CmdletBinding(DefaultParameterSetName = 'Verify')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Publish')][switch]$Publish,
+    [Parameter(Mandatory, ParameterSetName = 'Local')][switch]$ValidateOnly
+)
 
 $ErrorActionPreference = 'Stop'
-$path = Join-Path $PSScriptRoot '../src/LazyForza.App/Seasonal/catalog.json'
 $repository = 'Laz22y/LazyForza.Components'
-$asset = 'seasonal/v1/catalog.json'
-$githubApi = "repos/$repository/contents/$asset"
-$gitCodeApi = "https://api.gitcode.com/api/v5/repos/$repository/contents/$asset"
-$mirrors = [ordered]@{
-    GitCode = $gitCodeApi + '?ref=main'
-    GitHub = "https://api.github.com/$githubApi" + '?ref=main'
+$catalogFile = Join-Path $PSScriptRoot '../src/LazyForza.App/Seasonal/catalog.json'
+$coverFolder = Join-Path $PSScriptRoot '../datasets/seasonal/covers'
+
+function Get-Sha256([byte[]]$Bytes) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
-$bytes = [IO.File]::ReadAllBytes($path)
-$hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
-
-function Read-PublicCatalog([string]$Uri) {
+function Read-PublicAsset([string]$Uri) {
     $response = Invoke-WebRequest -Uri $Uri -SkipHttpErrorCheck -TimeoutSec 20 -Headers @{'Cache-Control' = 'no-cache'}
     if ($response.StatusCode -eq 404) { return $null }
-    if ($response.StatusCode -ne 200) { throw "Catalog read failed with HTTP $($response.StatusCode) at $Uri" }
+    if ($response.StatusCode -ne 200) { throw "Seasonal data read failed with HTTP $($response.StatusCode) at $Uri" }
     $file = $response.Content | ConvertFrom-Json
-    if ($file.encoding -ne 'base64') { throw "Expected inline catalog content from $Uri" }
+    if ($file.encoding -ne 'base64') { throw "Expected inline seasonal data from $Uri" }
     $download = [Convert]::FromBase64String($file.content)
-    if ($download.Length -ne $file.size) { throw "Catalog size mismatch at $Uri" }
-    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($download))
+    if ($download.Length -ne $file.size) { throw "Seasonal asset size mismatch at $Uri" }
+    [pscustomobject]@{ Hash = Get-Sha256 $download; Blob = $file.sha }
 }
 
-if ($Publish) {
-    if ([string]::IsNullOrWhiteSpace($env:LAZYFORZA_GITCODE_TOKEN)) { throw 'Provide the GitCode token in LAZYFORZA_GITCODE_TOKEN.' }
-    $document = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
-    if ($document.schemaVersion -ne 1 -or $document.series.Count -eq 0 -or $bytes.Length -gt 8MB) {
-        throw 'Expected a nonempty v1 playlist catalog within the application size limit.'
-    }
-
-    $token = ConvertTo-SecureString $env:LAZYFORZA_GITCODE_TOKEN -AsPlainText -Force
+function Write-Asset($Asset, [string]$Mirror, [string]$Api, [string]$PublicUri) {
+    $existing = Read-PublicAsset $PublicUri
+    if ($existing.Hash -eq $Asset.Hash) { return }
     $body = @{
         branch = 'main'
-        message = 'Update FH6 seasonal playlist catalog'
-        content = [Convert]::ToBase64String($bytes)
+        message = "Update FH6 $($Asset.Path)"
+        content = [Convert]::ToBase64String($Asset.Bytes)
     }
-
-    if ((Read-PublicCatalog $mirrors.GitCode) -ne $hash) {
-        $existing = Invoke-WebRequest -Uri ($gitCodeApi + '?ref=main') -Authentication Bearer -Token $token -TimeoutSec 20 -SkipHttpErrorCheck
-        switch ($existing.StatusCode) {
-            200 { $body.sha = ($existing.Content | ConvertFrom-Json).sha; $method = 'Put' }
-            404 { $method = 'Post' }
-            default { throw "GitCode catalog metadata returned HTTP $($existing.StatusCode)." }
-        }
-        if ($method -eq 'Put' -and !$body.sha) { throw 'Missing GitCode blob SHA.' }
+    if ($null -ne $existing) {
+        if ([string]::IsNullOrWhiteSpace($existing.Blob)) { throw "Missing $Mirror blob SHA for $($Asset.Path)." }
+        $body.sha = $existing.Blob
+    }
+    if ($Mirror -eq 'GitCode') {
         $request = @{
-            Uri = $gitCodeApi
-            Method = $method
+            Uri = $Api
+            Method = if ($null -eq $existing) { 'Post' } else { 'Put' }
             Authentication = 'Bearer'
             Token = $token
             TimeoutSec = 30
@@ -60,30 +49,75 @@ if ($Publish) {
             SkipHttpErrorCheck = $true
         }
         $response = Invoke-WebRequest @request
-        if ($response.StatusCode -notin 200, 201) { throw "GitCode catalog write returned HTTP $($response.StatusCode)." }
-        'GitCode catalog updated.'
+        if ($response.StatusCode -notin 200, 201) { throw "GitCode write for $($Asset.Path) returned HTTP $($response.StatusCode)." }
     }
-
-    if ((Read-PublicCatalog $mirrors.GitHub) -ne $hash) {
-        $body.Remove('sha')
-        $existing = Invoke-WebRequest -Uri $mirrors.GitHub -SkipHttpErrorCheck -TimeoutSec 20
-        switch ($existing.StatusCode) {
-            200 { $body.sha = ($existing.Content | ConvertFrom-Json).sha }
-            404 {}
-            default { throw "GitHub catalog metadata returned HTTP $($existing.StatusCode)." }
-        }
-        if ($existing.StatusCode -eq 200 -and !$body.sha) { throw 'Missing GitHub blob SHA.' }
-        $body | ConvertTo-Json -Compress | gh api $githubApi --method PUT --input - --silent
-        if ($LASTEXITCODE -ne 0) { throw 'GitHub catalog write failed.' }
-        'GitHub catalog updated.'
+    else {
+        $body | ConvertTo-Json -Compress | gh api $Api --method PUT --input - --silent
+        if ($LASTEXITCODE -ne 0) { throw "GitHub write failed for $($Asset.Path)." }
     }
+    "$Mirror updated $($Asset.Path)."
 }
 
-foreach ($entry in $mirrors.GetEnumerator()) {
-    for ($attempt = 0; $attempt -lt 6; $attempt++) {
-        if ((Read-PublicCatalog $entry.Value) -eq $hash) { break }
-        if (!$Publish -or $attempt -eq 5) { throw "Public $($entry.Key) catalog differs from the local snapshot." }
-        Start-Sleep -Seconds 3
+$catalogBytes = [IO.File]::ReadAllBytes($catalogFile)
+$document = [Text.Encoding]::UTF8.GetString($catalogBytes) | ConvertFrom-Json -AsHashtable
+if ($document.schemaVersion -ne 1 -or $document.series.Count -eq 0 -or $catalogBytes.Length -gt 1MB) {
+    throw 'Expected a nonempty v1 catalog within the 1 MiB inline Contents API limit.'
+}
+
+$assets = [Collections.Generic.List[object]]::new()
+foreach ($series in $document.series) {
+    if (!$series.Contains('coverSha256')) { continue }
+    $number = [int]$series.number
+    $hash = $series.coverSha256
+    if ($number -le 0 -or $hash -isnot [string] -or $hash -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw "Invalid coverSha256 for series $($series.number)."
     }
-    "VERIFIED $($entry.Key) $($bytes.Length) bytes SHA256=$hash"
+    $hash = $hash.ToLowerInvariant()
+    $name = 'S{0:00}' -f $number
+    $file = Join-Path $coverFolder "$name.jpg"
+    $bytes = [IO.File]::ReadAllBytes($file)
+    if ($bytes.Length -eq 0 -or $bytes.Length -gt 256KB -or (Get-Sha256 $bytes) -ne $hash) {
+        throw "Invalid cover size or SHA-256 for $file."
+    }
+    Add-Type -AssemblyName System.Drawing.Common
+    $stream = [IO.MemoryStream]::new($bytes)
+    try {
+        $image = [Drawing.Image]::FromStream($stream, $false, $true)
+        try {
+            if ($image.RawFormat.Guid -ne [Drawing.Imaging.ImageFormat]::Jpeg.Guid -or $image.Width -ne 768 -or $image.Height -ne 432) {
+                throw "Expected a 768 × 432 JPEG at $file."
+            }
+        }
+        finally { $image.Dispose() }
+    }
+    finally { $stream.Dispose() }
+    $assets.Add([pscustomobject]@{ Path = "covers/$name-$hash.jpg"; Bytes = $bytes; Hash = $hash })
+}
+$assets.Add([pscustomobject]@{ Path = 'catalog.json'; Bytes = $catalogBytes; Hash = Get-Sha256 $catalogBytes })
+
+if ($ValidateOnly) {
+    foreach ($asset in $assets) { "VALIDATED $($asset.Path) $($asset.Bytes.Length) bytes SHA256=$($asset.Hash)" }
+    return
+}
+if ($Publish) {
+    if ([string]::IsNullOrWhiteSpace($env:LAZYFORZA_GITCODE_TOKEN)) { throw 'Provide the GitCode token in LAZYFORZA_GITCODE_TOKEN.' }
+    $token = ConvertTo-SecureString $env:LAZYFORZA_GITCODE_TOKEN -AsPlainText -Force
+}
+
+# Verify covers on both mirrors before updating either catalog.
+foreach ($asset in $assets) {
+    $path = "repos/$repository/contents/seasonal/v1/$($asset.Path)"
+    $mirrors = @(
+        @{ Name = 'GitCode'; Api = "https://api.gitcode.com/api/v5/$path"; Public = "https://api.gitcode.com/api/v5/${path}?ref=main" },
+        @{ Name = 'GitHub'; Api = $path; Public = "https://api.github.com/${path}?ref=main" }
+    )
+    foreach ($mirror in $mirrors) {
+        if ($Publish) { Write-Asset $asset $mirror.Name $mirror.Api $mirror.Public }
+        for ($attempt = 0; $attempt -lt 6; $attempt++) {
+            if ((Read-PublicAsset $mirror.Public).Hash -eq $asset.Hash) { break }
+            if (!$Publish -or $attempt -eq 5) { throw "Public $($mirror.Name) $($asset.Path) differs from the local snapshot." }
+            Start-Sleep -Seconds 3
+        }
+        "VERIFIED $($mirror.Name) $($asset.Path) $($asset.Bytes.Length) bytes SHA256=$($asset.Hash)"
+    }
 }

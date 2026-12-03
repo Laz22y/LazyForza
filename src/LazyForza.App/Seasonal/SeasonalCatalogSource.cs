@@ -34,14 +34,9 @@ internal sealed class LocalSeasonalCatalogSource(string dataRoot) : ISeasonalCat
 
 internal sealed class HostedSeasonalCatalogSource(string dataRoot, HttpClient client) : ISeasonalCatalogSource
 {
-    private const string CatalogPath = "repos/Laz22y/LazyForza.Components/contents/seasonal/v1/catalog.json?ref=main";
-    private static readonly string[] Mirrors = ["https://api.gitcode.com/api/v5/" + CatalogPath, "https://api.github.com/" + CatalogPath];
-    private static readonly HttpClient Client = new();
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(6);
-    private static readonly TimeSpan MirrorTimeout = TimeSpan.FromSeconds(3);
-    private const int MaximumResponseBytes = 16 * 1024 * 1024;
 
-    internal HostedSeasonalCatalogSource(string dataRoot) : this(dataRoot, Client) { }
+    internal HostedSeasonalCatalogSource(string dataRoot) : this(dataRoot, SeasonalContents.Client) { }
 
     public Task<SeasonalCatalog> LoadAsync(CancellationToken cancellationToken) =>
         Task.Run(() => LoadCoreAsync(cancellationToken), cancellationToken);
@@ -60,18 +55,18 @@ internal sealed class HostedSeasonalCatalogSource(string dataRoot, HttpClient cl
             age >= TimeSpan.Zero && age < RefreshInterval) return cached;
 
         var fallback = cached ?? bundled;
-        foreach (var uri in Mirrors)
+        foreach (var uri in SeasonalContents.Mirrors("catalog.json"))
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(MirrorTimeout);
+            timeout.CancelAfter(SeasonalContents.MirrorTimeout);
             try
             {
-                var bytes = await DownloadAsync(uri, timeout.Token).ConfigureAwait(false);
+                var bytes = await SeasonalContents.DownloadAsync(client, uri, LocalSeasonalCatalogSource.MaximumBytes, timeout.Token).ConfigureAwait(false);
                 using var stream = new MemoryStream(bytes, writable: false);
                 var downloaded = SeasonalCatalog.Read(stream);
                 if (!Covers(downloaded, fallback)) continue;
                 cancellationToken.ThrowIfCancellationRequested();
-                SaveCache(cachePath, bytes);
+                SeasonalContents.SaveCache(cachePath, bytes);
                 return downloaded;
             }
             catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or JsonException or
@@ -83,21 +78,39 @@ internal sealed class HostedSeasonalCatalogSource(string dataRoot, HttpClient cl
         return fallback;
     }
 
-    private async Task<byte[]> DownloadAsync(string uri, CancellationToken cancellationToken)
+    private static bool Covers(SeasonalCatalog next, SeasonalCatalog previous)
     {
+        var series = next.Series.Select(item => item.Number).ToHashSet();
+        return next.Series[^1].Seasons[^1].End >= previous.Series[^1].Seasons[^1].End &&
+            previous.Series.All(item => series.Contains(item.Number));
+    }
+}
+
+internal static class SeasonalContents
+{
+    private const string RepositoryPath = "repos/Laz22y/LazyForza.Components/contents/seasonal/v1/";
+    internal static readonly HttpClient Client = new();
+    internal static readonly TimeSpan MirrorTimeout = TimeSpan.FromSeconds(3);
+
+    internal static string[] Mirrors(string asset) =>
+        [$"https://api.gitcode.com/api/v5/{RepositoryPath}{asset}?ref=main", $"https://api.github.com/{RepositoryPath}{asset}?ref=main"];
+
+    internal static async Task<byte[]> DownloadAsync(HttpClient client, string uri, int maximumBytes, CancellationToken cancellationToken)
+    {
+        var maximumResponseBytes = 2 * maximumBytes;
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.UserAgent.ParseAdd("LazyForza-Playlist/1.0");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength > MaximumResponseBytes)
-            throw new InvalidDataException("Seasonal catalog response is too large.");
+        if (response.Content.Headers.ContentLength > maximumResponseBytes)
+            throw new InvalidDataException("Seasonal asset response is too large.");
         await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var buffer = new MemoryStream();
         var chunk = new byte[64 * 1024];
         int count;
         while ((count = await input.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
         {
-            if (buffer.Length + count > MaximumResponseBytes) throw new InvalidDataException("Seasonal catalog response is too large.");
+            if (buffer.Length + count > maximumResponseBytes) throw new InvalidDataException("Seasonal asset response is too large.");
             buffer.Write(chunk, 0, count);
         }
         buffer.Position = 0;
@@ -108,21 +121,14 @@ internal sealed class HostedSeasonalCatalogSource(string dataRoot, HttpClient cl
             encoding.GetString() != "base64" ||
             !root.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String ||
             !root.TryGetProperty("size", out var size) || size.ValueKind != JsonValueKind.Number ||
-            !size.TryGetInt32(out var length) || length is <= 0 or > LocalSeasonalCatalogSource.MaximumBytes)
-            throw new InvalidDataException("Invalid seasonal catalog response.");
+            !size.TryGetInt32(out var length) || length <= 0 || length > maximumBytes)
+            throw new InvalidDataException("Invalid seasonal asset response.");
         var decoded = Convert.FromBase64String(content.GetString()!);
-        if (decoded.Length != length) throw new InvalidDataException("Seasonal catalog size mismatch.");
+        if (decoded.Length != length) throw new InvalidDataException("Seasonal asset size mismatch.");
         return decoded;
     }
 
-    private static bool Covers(SeasonalCatalog next, SeasonalCatalog previous)
-    {
-        var series = next.Series.Select(item => item.Number).ToHashSet();
-        return next.Series[^1].Seasons[^1].End >= previous.Series[^1].Seasons[^1].End &&
-            previous.Series.All(item => series.Contains(item.Number));
-    }
-
-    private static void SaveCache(string path, byte[] bytes)
+    internal static void SaveCache(string path, byte[] bytes)
     {
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try

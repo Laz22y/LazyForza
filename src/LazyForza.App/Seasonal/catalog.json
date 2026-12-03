@@ -3,6 +3,7 @@
   "series": [
     {
       "number": 1,
+      "coverSha256": "05197c587bf7faa6c46e84a33a2aa4b85a07c4335416e8688f0dcf7459a3999b",
       "name": "欢迎来到日本",
       "englishName": "Welcome to Japan",
       "shared": [
@@ -122,6 +123,7 @@
     },
     {
       "number": 2,
+      "coverSha256": "68b723b393aef408bb72b622215c841a776e8565f2d2a55e56df63863b9ced34",
       "name": "地平线岁月",
       "englishName": "Horizon Decades",
       "shared": [
@@ -241,6 +243,7 @@
     },
     {
       "number": 3,
+      "coverSha256": "72e1cceed7b3ebdb4d7e0319d1ffd5af34237031c39979f5294f02c4b680d3a0",
       "name": "意大利奇珍",
       "englishName": "Italian Exotics",
       "shared": [
@@ -366,6 +369,7 @@
     },
     {
       "number": 4,
+      "coverSha256": "a943e1b0e2df104fd2a34c1b8f24b8552aa6ba7d610566c28d6c8af16fe4d303",
       "name": "地平线吉祥物派对",
       "englishName": "Horizon Mascot Party",
       "shared": [
@@ -488,6 +492,7 @@
     },
     {
       "number": 5,
+      "coverSha256": "7345bf21789dfd9d33f6799ece11893e040adc72cd7d8e69a6249c926fff42fc",
       "name": "英国汽车",
       "englishName": "British Automotive",
       "shared": [
@@ -608,6 +613,7 @@
     },
     {
       "number": 6,
+      "coverSha256": "3e63b3e412b252ea3383100b22ab0e1a22fe4731e38ad0770fa1868a6b50a49c",
       "name": "地平线相会",
       "englishName": "Horizon Meets",
       "shared": [
@@ -729,6 +735,7 @@
     },
     {
       "number": 7,
+      "coverSha256": "0c6b457ffdd7869f04be3d69d86e0a70362f1d1d22dc969412e46401f09fe795",
       "name": "城市生活",
       "englishName": "City Life",
       "shared": [

@@ -16,13 +16,14 @@ public sealed class WhatsNewTests
     private static readonly UpdateSemanticVersion Previous = UpdateSemanticVersion.Parse("1.6.0");
     private static readonly UpdateSemanticVersion Preview = UpdateSemanticVersion.Parse("1.6.1-formula-15");
     private static readonly UpdateSemanticVersion Release = UpdateSemanticVersion.Parse("1.6.1");
+    private static readonly UpdateSemanticVersion Current = UpdateSemanticVersion.Parse("1.6.2");
 
     [TestMethod]
     [DataRow("1.6.0", true)]
     [DataRow("1.6.1-formula-15", true)]
     [DataRow("1.6.1", true)]
     [DataRow(WhatsNewCatalog.LocalUpgradeDemoVersion, true)]
-    [DataRow("1.6.2", false)]
+    [DataRow("1.6.2", true)]
     public void FreshInstallOnlyOffersTheExactInstalledVersionAndDoesNotPopUp(string version, bool hasCurrentPage)
     {
         var current = UpdateSemanticVersion.Parse(version);
@@ -51,7 +52,9 @@ public sealed class WhatsNewTests
         Assert.AreEqual("", upgraded.HistoryStartVersion);
         Assert.HasCount(0, upgraded.ShownIds);
         var currentHighlightsVersion = targetVersion == WhatsNewCatalog.LocalUpgradeDemoVersion ? targetVersion : "1.6.1";
-        CollectionAssert.AreEqual(new[] { currentHighlightsVersion, "1.6.0", "1.5.5", "1.5.4", "1.5.3", "1.5.1" },
+        string[] history = [currentHighlightsVersion, "1.6.0", "1.5.5", "1.5.4", "1.5.3", "1.5.1"];
+        if (target.CompareTo(Current) >= 0) history = [Current.Value, .. history];
+        CollectionAssert.AreEqual(history,
             upgraded.Pages(target, false, unseenOnly: true).Select(page => page.Version.Value).ToArray());
     }
 
@@ -66,11 +69,11 @@ public sealed class WhatsNewTests
         var freshRelease = WhatsNewStartupState.Restore(null, null, null).Observe(Release, existingInstallation: false);
         var shown = freshRelease.Pages(Release, false).Single().Highlights.Select(card => card.Id).ToHashSet();
         var acknowledged = freshRelease.RecordShown(Release, shown);
-        var newer = UpdateSemanticVersion.Parse("1.6.2");
+        var newer = Current;
         var upgraded = acknowledged.Observe(newer, existingInstallation: true);
-        Assert.IsFalse(upgraded.IsPending(newer));
-        Assert.HasCount(0, upgraded.Pages(newer, false, unseenOnly: true));
-        Assert.AreEqual(Release.Value, upgraded.Pages(newer, false).Single().Version.Value);
+        Assert.IsTrue(upgraded.IsPending(newer));
+        Assert.AreEqual(newer.Value, upgraded.Pages(newer, false, unseenOnly: true).Single().Version.Value);
+        CollectionAssert.AreEqual(new[] { newer.Value, Release.Value }, upgraded.Pages(newer, false).Select(page => page.Version.Value).ToArray());
     }
 
     [TestMethod]
@@ -88,7 +91,8 @@ public sealed class WhatsNewTests
         var acknowledged = downgrade.RecordShown(Release, firstPage.Highlights.Select(card => card.Id).ToHashSet());
         Assert.IsFalse(acknowledged.Observe(Release, existingInstallation: true).IsPending(Release));
         var remaining = acknowledged.Pages(upgrade, false, unseenOnly: true);
-        Assert.AreEqual("1.6.0", remaining[0].Version.Value);
+        Assert.AreEqual(Current.Value, remaining[0].Version.Value);
+        Assert.AreEqual("1.6.0", remaining[1].Version.Value);
         Assert.IsTrue(acknowledged.Observe(upgrade, existingInstallation: true).IsPending(upgrade));
     }
 
@@ -107,10 +111,15 @@ public sealed class WhatsNewTests
         Assert.AreEqual(Release.Value, remaining.Version.Value);
         Assert.AreEqual("formula", remaining.Highlights.Single().Id);
 
-        var newer = UpdateSemanticVersion.Parse("1.6.2");
+        var newer = Current;
         var acknowledged = WhatsNewStartupState.Restore(Release.Value, "", "[]")
             .RecordShown(Release, stable.SelectMany(page => page.Highlights).Select(card => card.Id).ToHashSet());
-        Assert.IsFalse(acknowledged.Observe(newer, existingInstallation: true).IsPending(newer));
+        var upgraded = acknowledged.Observe(newer, existingInstallation: true);
+        Assert.IsTrue(upgraded.IsPending(newer));
+        var page = upgraded.Pages(newer, false, unseenOnly: true).Single();
+        Assert.AreEqual(string.Empty, page.ReleaseName);
+        CollectionAssert.AreEqual(new[] { WhatsNewAction.OpenSeasonal, WhatsNewAction.OpenOfficialTrackCatalog },
+            page.Highlights.Select(card => card.Action).ToArray());
     }
 
     [TestMethod]

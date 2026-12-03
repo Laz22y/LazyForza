@@ -1,9 +1,12 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using LazyForza.App;
 using LazyForza.Seasonal;
 using LazyForza.Storage;
@@ -166,10 +169,10 @@ public sealed class SeasonalCatalogTests
         var response = JsonSerializer.Serialize(new { encoding = "base64", content = Convert.ToBase64String(bytes), size = bytes.Length });
         var calls = new List<string>();
         var offline = false;
-        using var client = new HttpClient(new StubCatalogHandler(host =>
+        using var client = new HttpClient(new StubCatalogHandler(uri =>
         {
-            calls.Add(host);
-            return offline || host == "api.gitcode.com"
+            calls.Add(uri.Host);
+            return offline || uri.Host == "api.gitcode.com"
                 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response) };
         }));
@@ -209,10 +212,65 @@ public sealed class SeasonalCatalogTests
         Assert.AreEqual(2, requests);
     }
 
-    private sealed class StubCatalogHandler(Func<string, HttpResponseMessage> reply) : HttpMessageHandler
+    [TestMethod]
+    public async Task SeasonalCoverFallsBackToSecondMirrorAndIsAvailableOffline()
+    {
+        using var scratch = new TemporaryCatalogDirectory();
+        using var buffer = new MemoryStream();
+        var bitmap = BitmapSource.Create(768, 432, 96, 96, PixelFormats.Gray8, null, new byte[768 * 432], 768);
+        var encoder = new JpegBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        encoder.Save(buffer);
+        var cover = buffer.ToArray();
+        var digest = Convert.ToHexString(SHA256.HashData(cover)).ToLowerInvariant();
+        var series = SeasonalCatalog.Bundled().Series[^1] with { CoverSha256 = JsonSerializer.SerializeToElement(digest) };
+        var calls = new List<Uri>();
+        using var client = new HttpClient(new StubCatalogHandler(uri =>
+        {
+            calls.Add(uri);
+            var bytes = uri.Host == "api.gitcode.com" ? new byte[] { 0, 1, 2 } : cover;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { encoding = "base64", content = Convert.ToBase64String(bytes), size = bytes.Length }))
+            };
+        }));
+        var live = new SeasonalCoverSource(scratch.Root, allowRemote: true, client: client);
+        var results = await Task.WhenAll(live.LoadAsync(series), live.LoadAsync(series));
+        Assert.IsNotNull(results[0]);
+        Assert.AreSame(results[0], results[1]);
+        Assert.IsTrue(results[0]!.IsFrozen);
+        CollectionAssert.AreEqual(new[] { "api.gitcode.com", "api.github.com" }, calls.Select(uri => uri.Host).ToArray());
+        Assert.IsTrue(calls.All(uri => uri.AbsolutePath.EndsWith($"/seasonal/v1/covers/S{series.Number:00}-{digest}.jpg", StringComparison.Ordinal)));
+
+        var cache = Path.Combine(scratch.Root, "Seasonal", "covers", $"S{series.Number:00}.jpg");
+        CollectionAssert.AreEqual(cover, await File.ReadAllBytesAsync(cache));
+        var offline = new SeasonalCoverSource(scratch.Root, allowRemote: false, client: client);
+        var image = await offline.LoadAsync(series);
+        Assert.IsNotNull(image);
+        Assert.AreEqual(768, image.PixelWidth);
+        var changed = series with { CoverSha256 = JsonSerializer.SerializeToElement(new string('0', 64)) };
+        Assert.IsNull(await offline.LoadAsync(changed));
+        Assert.HasCount(2, calls);
+    }
+
+    [DataTestMethod]
+    [DataRow("42")]
+    [DataRow("{\"sha\":\"invalid\"}")]
+    [DataRow("\"not a hash\"")]
+    public void MalformedCoverMetadataDoesNotInvalidateTheCatalog(string metadata)
+    {
+        var document = JsonNode.Parse(CatalogJson())!;
+        document["series"]![0]!["coverSha256"] = JsonNode.Parse(metadata);
+        using var bytes = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(document));
+        var series = SeasonalCatalog.Read(bytes).Series.Single();
+        Assert.IsNull(series.CoverHash);
+        Assert.AreEqual(5, series.Seasons[0].Events.Single().Points);
+    }
+
+    private sealed class StubCatalogHandler(Func<Uri, HttpResponseMessage> reply) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(reply(request.RequestUri!.Host));
+            Task.FromResult(reply(request.RequestUri!));
     }
 
     private sealed class TemporaryCatalogDirectory : IDisposable

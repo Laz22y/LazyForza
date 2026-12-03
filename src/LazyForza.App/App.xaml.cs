@@ -162,7 +162,9 @@ public partial class App : Application
             }
             if (e.Args.Contains("--demo", StringComparer.OrdinalIgnoreCase))
                 await EnsureDemoVehicleProfilesAsync(store);
-            var catalogImport = PlaygroundOfficialTrackCatalog.EnsureImported(store);
+            var trackCatalogUpdates = new OfficialTrackCatalogUpdateManager(store, directories);
+            var catalogImport = trackCatalogUpdates.ApplyAtStartup(out var trackCatalogError);
+            AppLocalization.SetOfficialTrackNames(PlaygroundOfficialTrackCatalog.GetEnglishNames(store));
             var listenAddress = store.GetAppSetting("telemetry.listenAddress") ?? LazyForzaDefaults.TelemetryListenAddress;
             var port = int.TryParse(store.GetAppSetting("telemetry.port"), out var savedPort) && savedPort is > 0 and <= 65535
                 ? savedPort
@@ -195,6 +197,7 @@ public partial class App : Application
             log.Write(
                 $"{PlaygroundOfficialTrackCatalog.DisplayName} catalog {catalogImport.Version}: " +
                 $"{catalogImport.TotalTracks} tracks available, {catalogImport.ImportedTracks} imported or refreshed.");
+            if (trackCatalogError is not null) log.Write($"Official track catalog update was not applied: {trackCatalogError.Message}");
             log.Write($"Starting with source {source.Description}");
             try
             {
@@ -287,6 +290,7 @@ public partial class App : Application
                 diagnosticCapture,
                 moduleActivation,
                 windowProfileStore,
+                trackCatalogUpdates: trackCatalogUpdates,
                 footprints: footprints);
             MainWindow = mainWindow;
             MainWindow.Closing += OnMainWindowClosing;

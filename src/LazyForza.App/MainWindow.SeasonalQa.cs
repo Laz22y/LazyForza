@@ -39,6 +39,17 @@ internal sealed partial class MainWindow
             await Task.Delay(800);
             var fileName = $"seasonal-{language}-{width}x{height}";
             CaptureVisual(this, Path.Combine(directory, fileName + ".png"));
+            if (width is 1440 or 800)
+            {
+                var gallery = page.CreateSeriesGallery(this);
+                gallery.Show();
+                try
+                {
+                    await Task.Delay(750);
+                    CaptureVisual(gallery.Surface, Path.Combine(directory, fileName + "-series-gallery.png"));
+                }
+                finally { gallery.Close(); }
+            }
             if (width == 1440)
             {
                 page.Select(7, 3);
@@ -82,13 +93,26 @@ internal sealed partial class MainWindow
         var completed = SeasonalProgress.Bind(spring.Events, sampleSeries.Number, SeasonalScope.Spring, spring.Start)
             .Where(e => e.Type is "Championship" or "Horizon Life - The Trial" or "PR Stunt - Speed Trap");
         ledger.Set(earlierWeeks.Concat(completed).Where(e => e.ProgressKey.HasValue).Select(e => e.ProgressKey!.Value), true, sampleClock);
+        var perfectHistory = catalog.Series.Last(series => series.Number < sampleSeries.Number);
+        ledger.Set(SeasonalProgress.BindSeries(perfectHistory).Where(e => e.ProgressKey.HasValue).Select(e => e.ProgressKey!.Value), true, sampleClock);
 
         AppLocalization.UseLanguage("zh-Hans");
         Width = 1500; Height = 1000;
-        var page = new SeasonalPage(catalog, () => sampleClock, SeasonalUnitSystem.Metric, _ => { }, false, ledger);
+        var page = new SeasonalPage(catalog, () => sampleClock, SeasonalUnitSystem.Metric, _ => { }, false, ledger, seasonalCovers);
         content.Content = page.CreateViewport();
         await Task.Delay(750);
         CaptureVisual(this, Path.Combine(directory, "seasonal-completion-zh-Hans.png"));
+        page.Select(perfectHistory.Number, 0);
+        var gallery = page.CreateSeriesGallery(this);
+        gallery.Show();
+        try
+        {
+            await Task.Delay(750);
+            CaptureVisual(gallery.Surface, Path.Combine(directory, "seasonal-series-viewing-and-perfect.png"));
+        }
+        finally { gallery.Close(); }
+        page.Select(sampleSeries.Number, 3);
+        await Task.Delay(450);
         var undoMode = RoutePreviewButton.Descendants(page).OfType<Button>().First(button => button.Content as string == "选择撤销已完成项");
         undoMode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var mark = RoutePreviewButton.Descendants(page).OfType<Button>().First(button =>

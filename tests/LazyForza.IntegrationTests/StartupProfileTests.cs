@@ -370,11 +370,13 @@ public sealed class StartupProfileTests
             Assert.AreEqual("en", AppLocalization.CurrentLanguage);
             Assert.AreEqual("en-US", System.Globalization.CultureInfo.CurrentCulture.Name);
             Assert.AreEqual("Hokubu Circuit", AppLocalization.Literal("北部环道赛"));
+            Assert.AreEqual("Yukimi Circuit", AppLocalization.Literal("雪见环道赛"));
 
             AppLocalization.UseLanguage("zh-Hans");
             Assert.AreEqual("zh-Hans", AppLocalization.CurrentLanguage);
             Assert.AreEqual("zh-CN", System.Globalization.CultureInfo.CurrentCulture.Name);
             Assert.AreEqual("北部环道赛", AppLocalization.Literal("北部环道赛"));
+            Assert.AreEqual("雪见环道赛", AppLocalization.Literal("雪见环道赛"));
 
             AppLocalization.UseLanguage("en");
             Assert.AreEqual("Settings", AppLocalization.Text("nav.settings", "设置"));

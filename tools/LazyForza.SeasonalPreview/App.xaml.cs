@@ -41,7 +41,7 @@ public partial class App : Application
                 await Task.Delay(1600);
                 RoutePreviewButton? routes = null;
                 Popup? pickerPopup = null;
-                var pickerName = e.Args.Contains("--units-menu") ? "UnitPicker" : "SeriesPicker";
+                SeasonalSeriesGallery? history = null;
                 var routesArg = Array.IndexOf(e.Args, "--routes");
                 if (routesArg >= 0 && routesArg + 1 < e.Args.Length && int.TryParse(e.Args[routesArg + 1], out var routeIndex) && routeIndex >= 0)
                 {
@@ -49,12 +49,18 @@ public partial class App : Application
                     routes?.Open();
                     await Task.Delay(250);
                 }
-                else if (pickerName == "UnitPicker" || e.Args.Contains("--history"))
+                else if (e.Args.Contains("--units-menu"))
                 {
-                    var picker = RoutePreviewButton.Descendants(window.DesignRoot).OfType<SeasonalPicker>().Single(p => p.Name == pickerName);
+                    var picker = RoutePreviewButton.Descendants(window.DesignRoot).OfType<SeasonalPicker>().Single(p => p.Name == "UnitPicker");
                     picker.IsDropDownOpen = true;
                     pickerPopup = picker.Template.FindName("PART_Popup", picker) as Popup;
                     await Task.Delay(250);
+                }
+                else if (e.Args.Contains("--history"))
+                {
+                    history = window.Page.CreateSeriesGallery(window);
+                    history.Show();
+                    await Task.Delay(850);
                 }
                 await Dispatcher.InvokeAsync(() =>
                 {
@@ -72,10 +78,10 @@ public partial class App : Application
                         var windowEncoder = new PngBitmapEncoder(); windowEncoder.Frames.Add(BitmapFrame.Create(actual));
                         using var actualStream = File.Create(Path.Combine(directory, "window-wpf.png")); windowEncoder.Save(actualStream);
                     }
-                    if ((routes?.PopupContent ?? pickerPopup?.Child as FrameworkElement) is { IsVisible: true } detail)
+                    if ((routes?.PopupContent ?? history?.Surface ?? pickerPopup?.Child as FrameworkElement) is { IsVisible: true } detail)
                     {
                         detail.UpdateLayout();
-                        var detailName = pickerPopup is null ? "routes" : pickerName == "UnitPicker" ? "units" : "history";
+                        var detailName = history is not null ? "history" : pickerPopup is not null ? "units" : "routes";
                         var detailDirectory = Path.Combine(directory, detailName); Directory.CreateDirectory(detailDirectory);
                         PreviewCapture.WriteLayout(detail, detailDirectory);
                         var detailImage = new RenderTargetBitmap((int)Math.Ceiling(detail.ActualWidth), (int)Math.Ceiling(detail.ActualHeight), 96, 96, PixelFormats.Pbgra32);
@@ -85,6 +91,7 @@ public partial class App : Application
                     }
                 }, DispatcherPriority.Render);
                 routes?.Close();
+                history?.Close();
                 window.Close();
             }), DispatcherPriority.ApplicationIdle);
         }

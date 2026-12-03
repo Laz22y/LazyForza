@@ -32,4 +32,6 @@ dotnet run --project tools/LazyForza.SeasonalPreview -c Release -- --capture art
 
 截图模式附加 `--units-menu` 可在 `units/` 下额外导出公英制下拉框。
 
+截图模式附加 `--history` 可在 `history/` 下导出系列封面弹窗。预览构建从 `datasets/seasonal/covers/` 复制本地缓存样本。
+
 `--units metric` 或 `--units imperial` 可临时指定单位，不写入偏好。单位换算、偏好读写与 WPF 刷新时序检查：`dotnet test tests/LazyForza.SeasonalPreview.Tests -c Release`。

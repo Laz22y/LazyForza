@@ -221,8 +221,14 @@ public sealed class ReleaseBrandLineTests
     [TestMethod]
     public void BuildMetadataHasTheRequestedBilingualReleaseName()
     {
-        Assert.AreEqual("Playlist Update", ApplicationVersionInfo.ReleaseNameForLanguage("zh-Hans"));
-        Assert.AreEqual("Playlist Update", ApplicationVersionInfo.ReleaseNameForLanguage("en"));
+        var (chinese, english) = ApplicationVersionInfo.Informational switch
+        {
+            "1.6.0" => ("地图更新", "Map Update"),
+            "1.6.1" => ("Playlist Update", "Playlist Update"),
+            _ => (string.Empty, string.Empty)
+        };
+        Assert.AreEqual(chinese, ApplicationVersionInfo.ReleaseNameForLanguage("zh-Hans"));
+        Assert.AreEqual(english, ApplicationVersionInfo.ReleaseNameForLanguage("en"));
     }
 
     [TestMethod]
