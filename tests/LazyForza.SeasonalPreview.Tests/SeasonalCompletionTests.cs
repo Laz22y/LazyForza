@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using LazyForza.Domain;
 using LazyForza.Seasonal;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static LazyForza.SeasonalPreview.Tests.RefreshTransitionTests;
@@ -229,6 +230,7 @@ public sealed class SeasonalCompletionTests
         Assert.IsNotNull(match);
         Assert.AreEqual(item.Name, match.Activity.Name);
         Assert.AreEqual(routes.Length, match.FinishedStages);
+        CollectionAssert.AreEqual(routes, Enumerable.Range(0, routes.Length).Select(i => match.RouteName(i, false)).ToArray());
         Assert.IsNull(Observe(sequence, catalog, sessions[^1], start.AddMinutes(routes.Length), routes[^1], true));
     }
 
@@ -281,6 +283,38 @@ public sealed class SeasonalCompletionTests
     }
 
     [TestMethod]
+    [DataRow(true, "201")]
+    [DataRow(false, "20")]
+    public void MatchedStagesPreservePlayOrderLocalizedNamesAndMissingTimes(bool solo, string order)
+    {
+        var catalog = SeasonalCatalog.Bundled();
+        var week = catalog.Series.Single(s => s.Number == 8).Seasons[1];
+        var race = week.Events.Single(e => e.Name == "运动会");
+        var sequence = new SeasonalRaceSequence();
+        SeasonalRaceMatch? match = null;
+        for (var i = 0; i < order.Length; ++i)
+        {
+            var at = week.Start.AddMinutes(3 * i + 4);
+            var route = order[i] - '0';
+            var timing = i == 1 ? null : new RaceStageTiming(route != 1, 80 + i, i == 0);
+            match = sequence.Observe(catalog, new(Guid.NewGuid(), at.AddMinutes(-2), at, race.Routes[route],
+                solo || i == order.Length - 1, new(solo ? i + 1 : 1, 800), Timing: timing), at);
+            if (i < order.Length - 1) Assert.IsNull(match);
+        }
+        Assert.IsNotNull(match);
+        Assert.HasCount(order.Length, match.Stages);
+        for (var i = 0; i < order.Length; ++i)
+        {
+            var route = order[i] - '0';
+            Assert.AreEqual(race.Routes[route], match.RouteName(i, false));
+            Assert.AreEqual(race.EnglishRoutes![route], match.RouteName(i, true));
+        }
+        Assert.AreEqual(new RaceStageTiming(true, 80, true), match.Stages[0].Timing);
+        Assert.IsNull(match.Stages[1].Timing);
+        if (solo) Assert.AreEqual(new RaceStageTiming(false, 82, false), match.Stages[2].Timing);
+    }
+
+    [TestMethod]
     public void RepeatedRouteCountsOnceAndRetainsSoloProgress()
     {
         var catalog = SeasonalCatalog.Bundled();
@@ -316,14 +350,16 @@ public sealed class SeasonalCompletionTests
         Assert.AreEqual(3, match.FinishedStages);
     }
 
-    [TestMethod]
-    public void SharedRoutesRequireUniqueMatchWithoutUsingThePublishedOrder()
+    [DataTestMethod]
+    [DataRow("Championship")]
+    [DataRow("EventLab")]
+    public void OnlyOfficialChampionshipsCanMakeAnAutomaticMatchAmbiguous(string secondType)
     {
         var start = new DateTimeOffset(2026, 11, 12, 22, 30, 0, TimeSpan.FromHours(8));
         var events = new[]
         {
             new { type = "Championship", name = "First", points = 5, routes = new[] { "Ash", "Birch", "Cedar" } },
-            new { type = "Championship", name = "Second", points = 5, routes = new[] { "Cedar", "Birch", "Oak" } }
+            new { type = secondType, name = "Second", points = 5, routes = new[] { "Cedar", "Birch", "Oak" } }
         };
         var seasons = Enumerable.Range(0, 4).Select(i => new { start = start.AddDays(7 * i), end = start.AddDays(7 * (i + 1)), events });
         using var json = new System.IO.MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
@@ -333,8 +369,16 @@ public sealed class SeasonalCompletionTests
         var catalog = SeasonalCatalog.Read(json);
         var sequence = new SeasonalRaceSequence();
         Assert.IsNull(Observe(sequence, catalog, Guid.NewGuid(), start, "Cedar", false));
-        Assert.IsNull(Observe(sequence, catalog, Guid.NewGuid(), start.AddMinutes(1), "Birch", true),
-            "The displayed order of the second championship cannot resolve an ambiguous pair.");
+        var match = Observe(sequence, catalog, Guid.NewGuid(), start.AddMinutes(1), "Birch", true);
+        Assert.AreEqual(secondType == "EventLab" ? "First" : null, match?.Activity.Name);
+
+        if (secondType == "EventLab")
+        {
+            sequence.Reset();
+            Assert.IsNull(Observe(sequence, catalog, Guid.NewGuid(), start, "Cedar", false));
+            Assert.IsNull(Observe(sequence, catalog, Guid.NewGuid(), start.AddMinutes(1), "Birch", false));
+            Assert.IsNull(Observe(sequence, catalog, Guid.NewGuid(), start.AddMinutes(2), "Oak", true));
+        }
 
         sequence.Reset();
         Assert.IsNull(Observe(sequence, catalog, Guid.NewGuid(), start, "Cedar", false));

@@ -29,10 +29,14 @@ public static class ForzaHorizonWindow
     private const int SwRestore = 9;
     private const uint MonitorDefaultToNearest = 2;
 
-    public static bool TryFind(out ForzaHorizonWindowInfo window)
+    public static bool TryFind(out ForzaHorizonWindowInfo window) => TryFind(out window, false);
+
+    public static bool TryFindForeground(out ForzaHorizonWindowInfo window) => TryFind(out window, true);
+
+    private static bool TryFind(out ForzaHorizonWindowInfo window, bool foregroundOnly)
     {
         var candidates = new List<(int Score, ForzaHorizonWindowInfo Window)>();
-        EnumWindows((handle, _) =>
+        bool Consider(IntPtr handle, IntPtr _)
         {
             if (!IsWindowVisible(handle) || handle == GetShellWindow()) return true;
             var title = WindowTitle(handle);
@@ -66,7 +70,10 @@ public static class ForzaHorizonWindow
                     dpi / 96d,
                     MonitorDeviceName(handle))));
             return true;
-        }, IntPtr.Zero);
+        }
+
+        if (foregroundOnly) Consider(GetForegroundWindow(), IntPtr.Zero);
+        else EnumWindows(Consider, IntPtr.Zero);
 
         var selected = candidates
             .OrderByDescending(candidate => candidate.Score)
@@ -552,7 +559,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
             HudSurfaceKind.Lap);
         formulaLapHud = CreateHud(EditorHudKind.FormulaLap, getContributions, HudSurfaceKind.FormulaLap);
         seasonalFinishHud = CreateHud(EditorHudKind.SeasonalFinish, getContributions, HudSurfaceKind.FormulaLap);
-        seasonalPreviewVisible = original.SeasonalFinishHud?.Enabled == true;
+        seasonalPreviewVisible = original.SeasonalFinishHud is { Enabled: true } or { ShowRaceSummary: true } or { ShowTrackEnrollment: true };
         driftHud = CreateHud(
             EditorHudKind.Drift,
             getContributions,
@@ -687,7 +694,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
         selectionPanel.Children.Add(formulaLapSelection);
         seasonalFinishSelection = new ToggleButton
         {
-            Content = T("赛后确认"), Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(7, 0, 0, 0)
+            Content = T("通知"), Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(7, 0, 0, 0)
         };
         seasonalFinishSelection.Click += (_, _) =>
         {
@@ -1124,7 +1131,19 @@ internal sealed class OverlayLayoutEditorWindow : Window
             Background = Brushes.Transparent,
             Cursor = Cursors.SizeAll,
             Child = kind == EditorHudKind.SeasonalFinish
-                ? new Viewbox { Child = SeasonalFinishSurface.Preview(), Opacity = original.SeasonalFinishHud?.Opacity ?? 1 }
+                ? new Viewbox
+                {
+                    Child = original.SeasonalFinishHud is { Enabled: true } notifications
+                        ? SeasonalFinishSurface.PreviewChampionship(OverlayCoordinator.ChampionshipPreview() with { ShowTimes = notifications.ShowRaceSummary })
+                        : original.SeasonalFinishHud?.ShowRaceSummary == true
+                        ? SeasonalFinishSurface.Preview(OverlayCoordinator.RaceSummaryPreview())
+                        : original.SeasonalFinishHud is { Enabled: false, ShowTrackEnrollment: true }
+                            ? SeasonalFinishSurface.EnrollmentPreview(new(T("通知"), T("添加自定义赛道"),
+                                T("进入目标赛事，正常起步即可开始采集。")))
+                            : SeasonalFinishSurface.Preview(OverlayCoordinator.RaceSummaryPreview()),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Opacity = original.SeasonalFinishHud?.Opacity ?? 1
+                }
                 : new HudSurface(
                 getContributions,
                 () => CurrentLayout() with { ShowClassicLapHud = true, ShowFormulaLapHud = true },
@@ -1323,7 +1342,7 @@ internal sealed class OverlayLayoutEditorWindow : Window
             EditorHudKind.Dashboard => T("仪表盘 HUD"),
             EditorHudKind.Lap => T("经典圈速 HUD"),
             EditorHudKind.FormulaLap => T("FORMULA 圈速 HUD"),
-            EditorHudKind.SeasonalFinish => T("赛后确认"),
+            EditorHudKind.SeasonalFinish => T("通知"),
             EditorHudKind.Drift => T("漂移 HUD · 实验性"),
             _ => $"{T("地产赛事")} · {EstateRaceWidgetName(selectedEstateRaceWidget)}"
         };
@@ -2108,7 +2127,8 @@ internal sealed class OverlayLayoutEditorWindow : Window
         : OverlayScaleSettings.ScaledDimension(HudBaseSize(hud).Height, hud.Scale);
 
     private (double Width, double Height) HudBaseSize(EditorHud hud) => hud == seasonalFinishHud
-        ? (SeasonalFinishHudSettings.CardWidth, SeasonalFinishHudSettings.CardHeight) : OverlayLayoutGeometry.BaseSize(original,
+        ? (SeasonalFinishHudSettings.CardWidth, SeasonalFinishWindow.LayoutHeight(SeasonalFinishHudSettings.Normalize(original.SeasonalFinishHud)))
+        : OverlayLayoutGeometry.BaseSize(original,
         hud == dashboardHud ? OverlayHudKind.Dashboard : hud == lapHud ? OverlayHudKind.Lap : hud == formulaLapHud ? OverlayHudKind.FormulaLap : OverlayHudKind.Drift);
 
     private double MaximumScale(EditorHud? hud = null)

@@ -16,7 +16,7 @@ namespace LazyForza.IntegrationTests;
 [TestClass]
 public sealed class SeasonalCatalogTests
 {
-    private static readonly DateTimeOffset Start = new(2027, 1, 7, 14, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Start = SeasonalCatalog.Bundled().Series[^1].Seasons[^1].End.ToUniversalTime();
 
     private static string CatalogJson(int version = 1)
     {
@@ -90,6 +90,8 @@ public sealed class SeasonalCatalogTests
     [DataRow(5, 53, 52, 53, 53, 211)]
     [DataRow(6, 53, 53, 53, 53, 212)]
     [DataRow(7, 54, 54, 54, 54, 216)]
+    [DataRow(8, 58, 53, 55, 53, 219)]
+    [DataRow(9, 55, 53, 55, 55, 218)]
     public void BundledPointsMatchWeeklyAndSeriesTotals(int number, int summer, int autumn, int winter, int spring, int seriesTotal)
     {
         var series = SeasonalCatalog.Bundled().Series.Single(item => item.Number == number);
@@ -146,7 +148,8 @@ public sealed class SeasonalCatalogTests
         Assert.AreEqual(32, (await source.LoadAsync(default)).Series.Single().Number);
         foreach (var invalid in new[]
         {
-            "{", CatalogJson(2), CatalogJson().Replace("+00:00", ""), CatalogJson().Replace("2027-01-14", "2026-01-14"),
+            "{", CatalogJson(2), CatalogJson().Replace("+00:00", ""),
+            CatalogJson().Replace(JsonSerializer.Serialize(Start.AddDays(7)), JsonSerializer.Serialize(Start.AddDays(-7))),
             CatalogJson().Replace(",\"points\":5", ""), CatalogJson().Replace("\"points\":5", "\"points\":null"),
             CatalogJson().Replace("\"points\":5", "\"points\":0"),
             CatalogJson().Replace("Weekly Challenge", "Monthly Rivals").Replace("\"points\":5", "\"points\":4")
@@ -202,7 +205,7 @@ public sealed class SeasonalCatalogTests
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response) };
         }));
         var source = new HostedSeasonalCatalogSource(scratch.Root, client);
-        Assert.AreEqual(7, (await source.LoadAsync(default)).Series[^1].Number);
+        Assert.AreEqual(SeasonalCatalog.Bundled().Series[^1].Number, (await source.LoadAsync(default)).Series[^1].Number);
         Assert.AreEqual(2, requests);
         var folder = Path.Combine(scratch.Root, "Seasonal");
         Assert.IsFalse(File.Exists(Path.Combine(folder, "catalog-cache.json")));

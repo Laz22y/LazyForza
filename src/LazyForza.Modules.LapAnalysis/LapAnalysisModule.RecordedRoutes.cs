@@ -78,6 +78,7 @@ public sealed partial class LapAnalysisModule
             {
                 ActivateRecordedRoute(result);
                 var circuit = result.Track.LayoutKind == TrackLayoutKind.Circuit;
+                RememberFinishCrossing(frame, result.Lap, finalLapSignal: !circuit);
                 lifecycle.AwaitingCircuitClockReset = circuit && frame.Raw.CurrentLap >= 5 &&
                     frame.Raw.CurrentLap >= previousCurrentLap - .2f;
                 lifecycle.AwaitingOfficialResult = circuit && !lastLapUpdated ? result.Lap : null;
@@ -93,7 +94,7 @@ public sealed partial class LapAnalysisModule
                 return;
             }
         }
-        unmatchedCapture ??= new(frame, sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), crossed);
+        unmatchedCapture ??= new(frame, sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), crossed, worldId: store.DrivingWorldId);
         if (unmatchedCapture.Observe(frame))
             QueuePersistence(default(LapPersistenceCommand) with { Capture = unmatchedCapture.Snapshot() });
         track = null;
@@ -112,7 +113,7 @@ public sealed partial class LapAnalysisModule
         if (track.IsRecordOnly && !RecordUnmatchedTracks) return;
         if (rewound) FinishUnmatchedCapture(false, "recording-rewind");
         unmatchedCapture ??= new(frame, sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()),
-            startConfirmed && !rewound, track, sectors);
+            startConfirmed && !rewound, track, sectors, store.DrivingWorldId);
         if (unmatchedCapture.Observe(frame))
             QueuePersistence(default(LapPersistenceCommand) with { Capture = unmatchedCapture.Snapshot() });
     }
@@ -188,9 +189,9 @@ public sealed partial class LapAnalysisModule
 
     private void ReconcileRecordedRoutes()
     {
-        store.RemoveEmptyRecordedRoutes(expectedTrackSource);
+        store.RemoveEmptyRecordedRoutes(expectedTrackSource, store.DrivingWorldId);
         recordedReferences.Clear();
-        foreach (var summary in store.ListTracks(expectedTrackSource).Where(summary => summary.IsRecordOnly && summary.Laps > 0)
+        foreach (var summary in store.DrivingTracks(expectedTrackSource).Where(summary => summary.IsRecordOnly && summary.Laps > 0)
                      .OrderBy(summary => store.LoadTrack(summary.Id)!.Value.Track.CreatedAt))
         {
             if (store.LoadTrack(summary.Id) is not { } saved || !IsAnalysisCompatible(saved.Track, saved.Sectors) ||
@@ -228,6 +229,8 @@ public sealed partial class LapAnalysisModule
         var target = store.LoadTrack(targetId) ?? throw new InvalidOperationException("赛道已不存在。");
         if (!source.Track.IsRecordOnly || target.Track.IsRecordOnly || !IsCompatible(target.Track, target.Sectors))
             throw new InvalidOperationException("请选择已收录的普通赛道。");
+        if (source.Track.WorldId != store.DrivingWorldId || target.Track.WorldId != store.DrivingWorldId)
+            throw new InvalidOperationException("只能归入当前世界的赛道。");
         var history = store.LoadLapHistory(sourceId);
         var match = RecordedRouteAssociation.Compare(source.Track, target.Track, partial: !history.Any(lap => lap.IsValid));
         if (match.IsSevereMismatch && !force) throw new InvalidOperationException("路线与目标赛道不匹配。");
@@ -263,7 +266,7 @@ public sealed partial class LapAnalysisModule
 
     private void RecoverUnmatchedCaptures()
     {
-        foreach (var captureSnapshot in store.LoadPendingLapCaptures(expectedTrackSource))
+        foreach (var captureSnapshot in store.LoadPendingLapCaptures(expectedTrackSource).Where(c => c.WorldId == store.DrivingWorldId))
         {
             try
             {
@@ -282,9 +285,10 @@ public sealed partial class LapAnalysisModule
     public async Task<bool> EnrollRecordedRouteAsync(Guid trackId)
     {
         await FlushPendingLapsAsync();
-        if (!store.EnrollRecordedRoute(trackId)) return false;
+        if (store.LoadTrack(trackId)?.Track.WorldId != store.DrivingWorldId || !store.EnrollRecordedRoute(trackId)) return false;
         // Apply matcher changes under the same gate as telemetry processing and recording preferences.
         pendingEnrolledTracks.Enqueue(trackId);
+        if (!forceTrackLearning) manualEnrollment = new(TrackEnrollmentStep.RouteEnrolled);
         Interlocked.Increment(ref recordedRoutesVersion);
         return true;
     }

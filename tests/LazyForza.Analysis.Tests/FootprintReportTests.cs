@@ -5,6 +5,21 @@ namespace LazyForza.Analysis.Tests;
 [TestClass]
 public sealed class FootprintReportTests
 {
+    [TestMethod]
+    public void OverlappingWorldsHaveIndependentReportsAndCalendars()
+    {
+        var date = new DateOnly(2026, 12, 10);
+        var period = FootprintRange.Create(FootprintPeriod.Day, date);
+        var start = new DateTimeOffset(2026, 12, 10, 3, 0, 0, TimeSpan.Zero);
+        FootprintSummary[] recordings = [Sample(start, 50), Sample(start, 200) with { MapId = TrackWorld.Dlc1 },
+            Sample(start.AddDays(1), 400) with { MapId = TrackWorld.Dlc2 }];
+        Assert.AreEqual(50d, FootprintReport.Create(recordings, period, date).DistanceMeters);
+        Assert.AreEqual(200d, FootprintReport.Create(recordings, period, date, TrackWorld.Dlc1).DistanceMeters);
+        var index = new FootprintDateIndex(recordings, date.AddDays(1), TrackWorld.Dlc2);
+        Assert.IsFalse(index.HasRecords(date, 0));
+        Assert.IsTrue(index.HasRecords(date.AddDays(1), 0));
+    }
+
     private static FootprintSummary Sample(DateTimeOffset start, double distance = 1234.567, int car = 123, double seconds = 240)
     {
         var id = Guid.NewGuid();

@@ -20,11 +20,15 @@ internal class ContentRegion : Grid
         if (key == value) return;
         key = value; Show(factory());
     }
+    internal void Clear()
+    {
+        key = null;
+        refresh.Replace(content.Children.Clear, animate: false);
+    }
     protected internal void Show(UIElement next, Action? committed = null)
     {
         if (Current is PreviewCard card && next is PreviewCard replacement) { card.Adopt(replacement, committed); return; }
         if (Current is SectionFrame section && next is SectionFrame nextSection) { section.Adopt(nextSection); committed?.Invoke(); return; }
-        if (Current is MotionSlot slot && next is MotionSlot nextSlot) { slot.Adopt(nextSlot); committed?.Invoke(); return; }
         void Commit() { content.Children.Clear(); content.Children.Add(next); committed?.Invoke(); }
         if (Current == null) Commit(); else refresh.Replace(Commit);
     }
@@ -99,13 +103,9 @@ internal sealed class SectionFrame : Grid
     internal void Adopt(SectionFrame next)
     {
         var tail = next.trailing.Current;
-        if (tail != null && TextKey(trailing.Current) != TextKey(tail)) trailing.Show(next.trailing.TakeContent());
+        if (tail == null) trailing.Clear();
+        else if (TextKey(trailing.Current) != TextKey(tail)) trailing.Show(next.trailing.TakeContent());
         body.Show(next.body.TakeContent());
     }
-    internal void AddDetailBackground()
-    {
-        var background = new Border { Background = Brush("#172C38"), CornerRadius = new(8), Margin = new(20, 225, 14, 18), IsHitTestVisible = false, Tag = "DailyDetailBackground" };
-        Grid.SetRow(background, 1); Children.Insert(Children.IndexOf(body), background);
-    }
-    private static string TextKey(UIElement? element) => element == null ? "" : string.Join("|", RoutePreviewButton.Descendants(element).OfType<TextBlock>().Select(t => t.Text));
+    private static string TextKey(UIElement? element) => element == null ? "" : string.Join("|", Descendants(element).OfType<TextBlock>().Select(t => t.Text));
 }

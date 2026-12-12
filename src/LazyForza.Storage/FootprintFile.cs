@@ -83,7 +83,7 @@ public static class FootprintFile
     private static void Validate(FootprintChunk chunk)
     {
         var s = chunk.Summary;
-        if (s.FormatVersion != 1 || s.AlgorithmVersion != 1 || s.Source != TelemetrySourceKind.Live || s.MapId != "fh6-japan" ||
+        if (s.FormatVersion != 1 || s.AlgorithmVersion != 1 || s.Source != TelemetrySourceKind.Live || !TrackWorld.IsKnown(s.MapId) ||
             s.Id == Guid.Empty || s.PointCount != chunk.Points.Count || s.PointCount is < 1 or > MaximumPoints ||
             s.EndedAt < s.StartedAt || (s.EndedAt - s.StartedAt).TotalMinutes > 10 || s.UtcOffsetMinutes is < -840 or > 840 ||
             !double.IsFinite(s.DistanceMeters) || s.DistanceMeters < 0 || !double.IsFinite(s.DrivingSeconds) || s.DrivingSeconds < 0 ||

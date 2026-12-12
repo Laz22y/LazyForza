@@ -138,6 +138,7 @@ public sealed record TrackTemplate(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt)
 {
+    public string WorldId { get; init; } = TrackWorld.Japan;
     public TrackLayoutKind LayoutKind { get; init; } = TrackLayoutKind.Circuit;
     public TrackCatalogKind CatalogKind { get; init; } = TrackCatalogKind.UserCustom;
     public TrackTimingKind TimingKind { get; init; } = TrackTimingKind.GameEvent;

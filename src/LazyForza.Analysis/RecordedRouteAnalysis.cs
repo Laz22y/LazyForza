@@ -35,7 +35,7 @@ public static class RecordedRouteAnalysis
         var route = capture.ReferenceTrack ?? (TrackAlgorithms.BuildTemplate($"未命名路线 {capture.StartedAt.ToLocalTime():MM-dd HH:mm}", points,
             layoutKind: layout) with
         {
-            Id = capture.Id, Source = TelemetryDataPartition.TrackSource(capture.Source), IsRecordOnly = true,
+            Id = capture.Id, WorldId = capture.WorldId, Source = TelemetryDataPartition.TrackSource(capture.Source), IsRecordOnly = true,
             CreatedAt = capture.StartedAt, UpdatedAt = capture.StartedAt
         });
         if (route.LengthMeters < 10) return null;

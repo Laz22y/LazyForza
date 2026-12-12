@@ -25,7 +25,16 @@ internal static class AppLocalization
         new Dictionary<string, string>(StringComparer.Ordinal);
     private static IReadOnlyDictionary<string, string> officialTrackNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
-    internal static void SetOfficialTrackNames(IReadOnlyDictionary<string, string> names) => officialTrackNames = names;
+    private static IReadOnlyDictionary<Guid, string> officialTrackNamesById = new Dictionary<Guid, string>();
+
+    internal static void SetOfficialTrackNames(IReadOnlyDictionary<string, string> names, IReadOnlyDictionary<Guid, string> byId)
+    {
+        officialTrackNames = names;
+        officialTrackNamesById = byId;
+    }
+
+    internal static string TrackName(Guid id, string fallback) =>
+        CurrentLanguage == "en" && officialTrackNamesById.TryGetValue(id, out var translated) ? translated : fallback;
     private static readonly IReadOnlyDictionary<string, string> RaceServerLiteralTokens =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {

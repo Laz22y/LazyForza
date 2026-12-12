@@ -42,7 +42,7 @@ internal sealed partial class MainWindow
         {
             var module = moduleManager.Modules.OfType<EstateRaceModule>().Single();
             var saved = await module.LoadSavedProfileAsync(lifetimeCancellation.Token);
-            var tracks = store.ListTracks().Where(track => store.LoadEstateTrackDefinition(track.Id) is not null)
+            var tracks = store.DrivingTracks().Where(track => store.LoadEstateTrackDefinition(track.Id) is not null)
                 .Select(track => new PeerTrackChoice(track.Id, track.Name)).ToArray();
             var projects = new List<PeerProjectInfo>();
             var roomRoot = Path.Combine(EstatePeerRoot, "Rooms");

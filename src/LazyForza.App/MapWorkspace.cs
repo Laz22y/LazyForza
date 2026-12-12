@@ -102,7 +102,7 @@ internal sealed partial class MapWorkspace : UserControl, IDisposable
         {
             if (!IsVisible) return;
             RefreshStatus();
-            if (position is not null && telemetry?.Latest is { } frame)
+            if (position is not null && store.DrivingWorldId == cache?.Package.Map.Id && telemetry?.Latest is { } frame)
             { position.Accept(frame, DateTimeOffset.UtcNow); map.Stale = position.IsStale(DateTimeOffset.UtcNow); map.SetPosition(position.Displayed?.InsideMap == true ? position.Displayed.Pixel : null); }
             if (locateButton is not null) locateButton.IsEnabled = position?.Displayed?.InsideMap == true && !map.Stale;
             if (!resourcesVisible && tab == 0 && shownRevision != (recorder?.Revision ?? 0)) _ = LoadHistoryAsync();
@@ -144,6 +144,10 @@ internal sealed partial class MapWorkspace : UserControl, IDisposable
         if (preferred is not null && preferred != activeResource) _ = OpenMapAsync(preferred);
         else { BuildMap(); map.Fit(); }
     }
+    private static MapRegionLayer RegionsFor(MapMetadata metadata) =>
+        MapRegionLayer.Project(metadata, metadata.Id == TrackWorld.Japan
+            ? MapRegionCatalog.LoadJapan() : new MapRegionCatalog(metadata.Id, string.Empty, []));
+
     private async Task OpenMapAsync(MapResource? requested = null)
     {
         if (loading || disposed) return;
@@ -157,14 +161,24 @@ internal sealed partial class MapWorkspace : UserControl, IDisposable
                 var package = resources.OpenVerified(resource);
                 try
                 {
-                    var available = store.ListTracks().Where(t => !t.IsRecordOnly || t.Id == pendingTrack)
+                    var available = store.ListTracks(worldId: package.Map.Id).Where(t => !t.IsRecordOnly || t.Id == pendingTrack)
                         .Select(t => store.LoadTrack(t.Id)?.Track).OfType<TrackTemplate>().Where(t => t.Points.Count >= 2).ToArray();
                     return (Package: package, Tracks: available, Routes: MapRouteLayer.Project(package.Map, available),
-                        Regions: MapRegionLayer.Project(package.Map, MapRegionCatalog.LoadJapan()));
+                        Regions: RegionsFor(package.Map));
                 }
                 catch { package.Dispose(); throw; }
             });
             if (disposed) { loaded.Package.Dispose(); return; }
+            if (cache?.Package.Map.Id != loaded.Package.Map.Id)
+            {
+                historyCancellation?.Cancel();
+                summaryCancellation?.Cancel();
+                dateIndexTask = null;
+                summaryTrailRange = null;
+                summaryReport = null;
+                selectedRegions.Clear();
+                vehicle = null;
+            }
             map.Attach(null); summaryMap.Attach(null); cache?.Dispose(); cache = new(loaded.Package); activeResource = resource;
             tracks = loaded.Tracks; routes = loaded.Routes; regions = loaded.Regions;
             map.Attach(cache); map.SetRegionLayer(regions); SetResourcesVisible(false);
@@ -380,7 +394,7 @@ internal sealed partial class MapWorkspace : UserControl, IDisposable
         {
             var result = await Task.Run(() =>
             {
-                var all = store.ListFootprints(from, to).Where(s => calendar is null || calendar.Contains(FootprintReport.LocalDate(s))).ToArray();
+                var all = store.ListFootprints(from, to, worldId: metadata.Id).Where(s => calendar is null || calendar.Contains(FootprintReport.LocalDate(s))).ToArray();
                 var chosen = all.Where(s => selectedVehicle is null || s.CarOrdinal == selectedVehicle).ToArray();
                 var stride = Math.Max(1, (int)Math.Ceiling(chosen.Sum(s => (long)s.PointCount) / 150000d));
                 var trails = new List<IReadOnlyList<MapPoint>>(); var heat = new Dictionary<(int X, int Y), double>(); var missing = 0;
@@ -390,6 +404,7 @@ internal sealed partial class MapWorkspace : UserControl, IDisposable
                     try
                     {
                         var chunk = FootprintFile.Read(FootprintFile.ResolvePath(directories.FootprintsPath, summary.RelativePath));
+                        if (chunk.Summary.MapId != summary.MapId || chunk.Summary.Id != summary.Id) { missing++; continue; }
                         var trail = new List<MapPoint>();
                         for (var i = 0; i < chunk.Points.Count; i++)
                         {

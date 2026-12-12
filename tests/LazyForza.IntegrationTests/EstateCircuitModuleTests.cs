@@ -26,13 +26,18 @@ public sealed class EstateCircuitModuleTests
             try
             {
                 module.BeginEnrollment(new EstateEnrollmentRequest("暂存测试", "作者", "code", "rev-3", 4));
+                Assert.AreEqual(TrackEnrollmentStep.TraceReady, module.EnrollmentProgress?.Step);
                 module.StartLineTrace();
+                var trace = module.EnrollmentProgress;
+                Assert.AreEqual(TrackEnrollmentStep.FirstTrace, trace?.Step);
                 PublishLineTrace(feed, 10_000, reverse: false, zOffset: 0.02);
                 await WaitUntilAsync(() => module.State.FirstTraceSamples >= 25, TimeSpan.FromSeconds(2), () => module.State.ToString());
+                Assert.AreSame(trace, module.EnrollmentProgress, "Samples must not generate repeated notices.");
                 module.StopLineTrace();
                 var samples = module.State.FirstTraceSamples;
 
                 var draft = module.PauseEnrollmentForDraft();
+                Assert.IsNull(module.EnrollmentProgress);
                 Assert.IsFalse(module.State.IsEnrollmentActive);
                 Assert.AreEqual(EstateCircuitPhase.Idle, draft.ResumePhase);
                 Assert.HasCount(samples, draft.FirstTrace);
@@ -42,6 +47,9 @@ public sealed class EstateCircuitModuleTests
                 Assert.AreEqual(EstateCircuitPhase.Idle, module.State.Phase);
                 Assert.AreEqual(samples, module.State.FirstTraceSamples);
                 Assert.AreEqual("暂存测试", module.State.MapName);
+                Assert.AreEqual(TrackEnrollmentStep.FirstTraceComplete, module.EnrollmentProgress?.Step);
+                module.CancelEnrollment();
+                Assert.IsNull(module.EnrollmentProgress);
             }
             finally
             {
@@ -111,8 +119,10 @@ public sealed class EstateCircuitModuleTests
                 await Task.Delay(100);
                 module.StopDirectionCapture();
                 Assert.AreEqual(EstateCircuitPhase.StartFinishReadyToSave, module.State.Phase);
+                Assert.AreEqual(TrackEnrollmentStep.RevisionReady, module.EnrollmentProgress?.Step);
 
                 module.SaveStartFinishRevision();
+                Assert.AreEqual(TrackEnrollmentStep.RevisionSaved, module.EnrollmentProgress?.Step);
                 var storedTrack = store.LoadTrack(track.Id)!.Value.Track;
                 var storedDefinition = store.LoadEstateTrackDefinition(track.Id)!;
                 Assert.AreEqual(track.Id, storedTrack.Id);
@@ -136,11 +146,14 @@ public sealed class EstateCircuitModuleTests
     }
 
     [TestMethod]
-    public async Task EnrollmentFitsGateRecordsReferenceAndRequiresValidationLap()
+    [DataRow(TrackWorld.Japan)]
+    [DataRow(TrackWorld.Dlc1)]
+    public async Task EnrollmentFitsGateRecordsReferenceAndRequiresValidationLap(string worldId)
     {
         var path = Path.Combine(Path.GetTempPath(), $"lazyforza-estate-enrollment-{Guid.NewGuid():N}.db");
         try
         {
+            using (var setup = new LazyForzaStore(path)) setup.SetWorldsForNextStartup(new(worldId, EnableDlc1: true));
             using var store = new LazyForzaStore(path);
             var feed = new TestFeed();
             var module = new EstateCircuitModule(store, TelemetrySourceKind.Live);
@@ -163,16 +176,21 @@ public sealed class EstateCircuitModuleTests
                 await WaitUntilAsync(() => module.State.SecondTraceSamples >= 25, TimeSpan.FromSeconds(2), () => module.State.ToString());
                 var fit = module.StopLineTrace();
                 Assert.IsTrue(fit.IsAccepted, fit.Explanation);
+                Assert.AreEqual(TrackEnrollmentStep.DirectionReady, module.EnrollmentProgress?.Step);
 
                 module.StartDirectionCapture();
+                Assert.AreEqual(TrackEnrollmentStep.Direction, module.EnrollmentProgress?.Step);
                 PublishDirectionTrace(feed, 40_000);
                 await Task.Delay(100);
                 module.StopDirectionCapture();
                 Assert.AreEqual(EstateCircuitPhase.AwaitingReferenceLap, module.State.Phase);
+                Assert.AreEqual(TrackEnrollmentStep.ReferenceReady, module.EnrollmentProgress?.Step);
 
                 module.StartReferenceLapCapture();
+                Assert.AreEqual(TrackEnrollmentStep.WaitingForReference, module.EnrollmentProgress?.Step);
                 PublishEnrollmentLaps(feed, 100_000);
                 await WaitUntilAsync(() => module.State.Phase == EstateCircuitPhase.Ready, TimeSpan.FromSeconds(5), () => module.State.ToString());
+                Assert.AreEqual(TrackEnrollmentStep.EstateSaved, module.EnrollmentProgress?.Step);
 
                 var saved = store.ListTracks().Single(track => track.TimingKind == TrackTimingKind.EstateGeometry);
                 var definition = store.LoadEstateTrackDefinition(saved.Id);
@@ -182,6 +200,11 @@ public sealed class EstateCircuitModuleTests
                 Assert.IsTrue(definition.ValidationLapSeconds > 60);
                 Assert.IsNull(definition.Pit, "第一阶段只预留维修区模型，不应伪造未录入的维修区。");
                 Assert.HasCount(7, store.LoadTrack(saved.Id)!.Value.Sectors);
+                Assert.AreEqual(worldId, saved.WorldId);
+                store.SetWorldsForNextStartup(new(worldId == TrackWorld.Japan ? TrackWorld.Dlc1 : TrackWorld.Japan, EnableDlc1: true));
+                using var other = new LazyForzaStore(path);
+                await using var otherModule = new EstateCircuitModule(other, TelemetrySourceKind.Live);
+                Assert.ThrowsExactly<InvalidOperationException>(() => otherModule.StartTiming(saved.Id));
             }
             finally
             {
@@ -849,6 +872,7 @@ public sealed class EstateCircuitModuleTests
                     TimeSpan.FromSeconds(2),
                     () => module.PitState.ToString());
                 module.StopPitLaneCapture();
+                Assert.AreEqual(TrackEnrollmentStep.PitEntry, module.EnrollmentProgress?.Step);
 
                 var gateTimestamp = 25_000u;
                 var gateArrival = DateTimeOffset.UtcNow;
@@ -856,11 +880,13 @@ public sealed class EstateCircuitModuleTests
                     PublishPosition(feed, gateTimestamp++, PitLaneX(-18), 2, -18, 0, gateArrival.AddMilliseconds(sample * 15));
                 await Task.Delay(40);
                 _ = module.CapturePitEntryGate();
+                Assert.AreEqual(TrackEnrollmentStep.PitExit, module.EnrollmentProgress?.Step);
                 gateArrival = DateTimeOffset.UtcNow;
                 for (var sample = 0; sample < 8; sample++)
                     PublishPosition(feed, gateTimestamp++, 20, 2, 18, 0, gateArrival.AddMilliseconds(sample * 15));
                 await Task.Delay(40);
                 _ = module.CapturePitExitGate();
+                Assert.AreEqual(TrackEnrollmentStep.PitCorners, module.EnrollmentProgress?.Step);
 
                 var corners = new[]
                 {
@@ -888,7 +914,9 @@ public sealed class EstateCircuitModuleTests
                     _ = module.CaptureServiceZoneCorner();
                 }
 
+                Assert.AreEqual(TrackEnrollmentStep.PitReadyToSave, module.EnrollmentProgress?.Step);
                 var pit = module.SavePitEnrollment();
+                Assert.AreEqual(TrackEnrollmentStep.PitSaved, module.EnrollmentProgress?.Step);
                 Assert.IsTrue(pit.EntryGate.HasDirection);
                 Assert.IsTrue(pit.ExitGate.HasDirection);
                 Assert.IsTrue(pit.EntryGate.ForwardX > 0.1, "弯道入口门应使用入口附近的局部通道方向。");
@@ -967,6 +995,7 @@ public sealed class EstateCircuitModuleTests
                     () => module.PitState.ToString());
 
                 var exception = Assert.ThrowsExactly<InvalidOperationException>(module.StopPitLaneCapture);
+                Assert.AreEqual(TrackEnrollmentStep.PitGap, module.EnrollmentProgress?.Step);
                 StringAssert.Contains(exception.Message, "采样断点");
                 Assert.AreEqual(EstatePitCapturePhase.Idle, module.PitState.Phase);
                 Assert.AreEqual(0, module.PitState.LaneSamples,
@@ -1034,6 +1063,7 @@ public sealed class EstateCircuitModuleTests
                 track.Id, 4, 100, 5, EstatePitEditScope.Settings));
             Assert.AreEqual(EstatePitCapturePhase.ReadyToSave, module.PitState.Phase);
             var updated = module.SavePitEnrollment();
+            Assert.IsNull(module.EnrollmentProgress, "Settings-only edits should stay in the editor.");
 
             CollectionAssert.AreEqual(lane, updated.CenterLine.ToArray());
             CollectionAssert.AreEqual(boundary, updated.ServiceZoneBoundary!.ToArray());

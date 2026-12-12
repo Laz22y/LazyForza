@@ -1,4 +1,6 @@
 using System.Windows;
+using LazyForza.Domain;
+using LazyForza.Update;
 using System.Windows.Controls;
 
 namespace LazyForza.App;
@@ -59,20 +61,38 @@ internal sealed partial class MainWindow
         try
         {
             var token = lifetimeCancellation.Token;
-            var offer = await trackCatalogUpdates.CheckAsync(token);
-            token.ThrowIfCancellationRequested();
-            if (offer is null || trackCatalogUpdates.IsIgnored(offer))
+            var offers = new List<OfficialTrackCatalogManifest>();
+            var ignored = false;
+            var failures = new List<Exception>();
+            foreach (var id in store.Worlds.EnabledWorlds())
             {
-                SetStatus(trackCatalogUpdates.Pending is not null ? RestartForTracksMessage() : offer is null
+                try
+                {
+                    var offer = await trackCatalogUpdates.CheckAsync(token, id);
+                    if (offer is null) continue;
+                    if (trackCatalogUpdates.IsIgnored(offer)) ignored = true;
+                    else offers.Add(offer);
+                }
+                catch (Exception error) when (!token.IsCancellationRequested) { failures.Add(error); }
+            }
+            token.ThrowIfCancellationRequested();
+            if (offers.Count == 0)
+            {
+                if (failures.Count != 0) throw new AggregateException(failures);
+                SetStatus(trackCatalogUpdates.Pending is not null ? RestartForTracksMessage() : !ignored
                     ? TrackText("暂无新的赛道库更新。", "No new track catalog update is available.")
                     : TrackText("已忽略此版本，出现新版时会再次提醒。", "This revision is ignored. A newer revision will be offered."));
                 return;
             }
 
-            var size = $"{offer.Bytes / (1024.0 * 1024.0):0.0} MiB";
-            var details = CurrentOfficialTrackSummary() + "\n" + TrackText(
-                $"可用版本 {offer.Version} · {offer.TrackCount} 条赛道 · {size}",
-                $"Available {offer.Version} · {offer.TrackCount} tracks · {size}") + "\n\n" + TrackText(
+            var available = offers.Select(offer =>
+            {
+                var size = $"{offer.Bytes / (1024.0 * 1024.0):0.0} MiB";
+                return WorldLabel(offer.WorldId) + TrackText(
+                    $"可用版本 {offer.Version} · {offer.TrackCount} 条赛道 · {size}",
+                    $"Available {offer.Version} · {offer.TrackCount} tracks · {size}");
+            });
+            var details = CurrentOfficialTrackSummary() + "\n" + string.Join("\n", available) + "\n\n" + TrackText(
                 "确认后下载并校验。完成后可立即重启，或等下次启动再应用。",
                 "Confirm to download and verify. Restart when it finishes, or apply at the next launch.");
             var choice = AppDialog.ShowChoice(this, details, OfficialTrackCatalogTitle(),
@@ -81,7 +101,7 @@ internal sealed partial class MainWindow
             token.ThrowIfCancellationRequested();
             if (choice == MessageBoxResult.Cancel)
             {
-                trackCatalogUpdates.Ignore(offer);
+                foreach (var offer in offers) trackCatalogUpdates.Ignore(offer);
                 SetStatus(TrackText("已忽略此版本，出现新版时会再次提醒。", "This revision is ignored. A newer revision will be offered."));
                 return;
             }
@@ -97,7 +117,14 @@ internal sealed partial class MainWindow
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             var progress = new CatalogDownloadWindow(this, cancellation, OfficialTrackCatalogTitle(), description);
             progress.Show();
-            try { await trackCatalogUpdates.StageAsync(offer, cancellation.Token); }
+            try
+            {
+                foreach (var offer in offers)
+                {
+                    try { await trackCatalogUpdates.StageAsync(offer, cancellation.Token); }
+                    catch (Exception error) when (!cancellation.IsCancellationRequested) { failures.Add(error); }
+                }
+            }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested)
             {
                 SetStatus(TrackText("已取消下载。", "Download cancelled."));
@@ -105,8 +132,12 @@ internal sealed partial class MainWindow
             }
             finally { progress.Close(); }
             token.ThrowIfCancellationRequested();
-            SetStatus(RestartForTracksMessage());
-            AppRestartPrompt.Show(this, RestartForTracksMessage());
+            if (trackCatalogUpdates.Pending is null && failures.Count != 0) throw new AggregateException(failures);
+            foreach (var failure in failures) updateManager.ReportFailure("Track world update failed", failure);
+            var message = RestartForTracksMessage();
+            if (failures.Count != 0) message += "\n" + TrackText("部分赛道库更新失败，已保留原版本。", "Some catalogs could not be updated. Their previous versions were kept.");
+            SetStatus(message);
+            AppRestartPrompt.Show(this, message);
         }
         catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested) { }
         catch (Exception error)
@@ -129,13 +160,23 @@ internal sealed partial class MainWindow
         }
     }
 
-    private string CurrentOfficialTrackSummary() => trackCatalogUpdates.Active is { } active
-        ? TrackText($"当前版本 {active.Version} · {active.TotalTracks} 条赛道", $"Installed {active.Version} · {active.TotalTracks} tracks")
-        : string.Empty;
+    private string WorldLabel(string id) => id switch
+    {
+        TrackWorld.Dlc1 => "DLC 1 · ",
+        TrackWorld.Dlc2 => "DLC 2 · ",
+        _ => store.Worlds.EnableDlc1 || store.Worlds.EnableDlc2 ? TrackText("日本 · ", "Japan · ") : ""
+    };
 
-    private string RestartForTracksMessage() => TrackText(
-        $"官方赛道库 {trackCatalogUpdates.Pending?.Version} 已下载并校验。重启 LazyForza 后生效。",
-        $"Official track catalog {trackCatalogUpdates.Pending?.Version} is downloaded and verified. Restart LazyForza to apply it.");
+    private string CurrentOfficialTrackSummary() => string.Join("\n", trackCatalogUpdates.Installed.Values.Select(active =>
+        WorldLabel(active.WorldId) + TrackText($"当前版本 {active.Version} · {active.TotalTracks} 条赛道", $"Installed {active.Version} · {active.TotalTracks} tracks")));
+
+    private string RestartForTracksMessage()
+    {
+        var versions = string.Join(", ", trackCatalogUpdates.Staged.Select(c => WorldLabel(c.WorldId) + c.Version));
+        return TrackText(
+            $"官方赛道库 {versions} 已下载并校验。重启 LazyForza 后生效。",
+            $"Official track catalog {versions} is downloaded and verified. Restart LazyForza to apply it.");
+    }
 
     private static string OfficialTrackCatalogTitle() => TrackText("官方赛道库", "Official track catalog");
 

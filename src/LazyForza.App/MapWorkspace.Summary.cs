@@ -152,13 +152,15 @@ internal sealed partial class MapWorkspace
     private Task<FootprintDateIndex?>? dateIndexTask;
     private Task<FootprintDateIndex?> RecordedDates()
     {
+        if (cache is null) return Task.FromResult<FootprintDateIndex?>(null);
+        var worldId = cache.Package.Map.Id;
         var revision = recorder?.Revision ?? 0; var today = DateOnly.FromDateTime(DateTime.Today);
         if (dateIndexTask is null || dateIndexTask.IsFaulted || dateIndexRevision != revision || dateIndexToday != today)
         {
             dateIndexRevision = revision; dateIndexToday = today;
             dateIndexTask = Task.Run<FootprintDateIndex?>(() =>
             {
-                try { return new(store.ListFootprints(DateTimeOffset.MinValue, DateTimeOffset.MaxValue), today); }
+                try { return new(store.ListFootprints(DateTimeOffset.MinValue, DateTimeOffset.MaxValue, worldId: worldId), today, worldId); }
                 catch (Exception error) when (error is IOException or InvalidOperationException or System.Text.Json.JsonException) { return null; }
             });
         }
@@ -210,7 +212,8 @@ internal sealed partial class MapWorkspace
         if (summaryReport?.Range != range) { summaryReport = null; summaryContent.Content = SummaryMessage(T("正在生成总结…", "Loading summary…")); }
         try
         {
-            var report = await Task.Run(() => FootprintReport.Create(store.ListFootprints(range.QueryFrom, range.QueryTo), range, today), token);
+            var report = await Task.Run(() => FootprintReport.Create(
+                store.ListFootprints(range.QueryFrom, range.QueryTo, worldId: metadata.Id), range, today, metadata.Id), token);
             token.ThrowIfCancellationRequested(); summaryReport = report; summaryRevision = revision; summaryToday = today;
             RenderSummary(report);
             if (report.Records.Count > 0)
@@ -442,7 +445,7 @@ internal sealed partial class MapWorkspace
     {
         var groups = new Dictionary<int, List<IReadOnlyList<MapPoint>>>();
         var elevations = new List<FootprintElevation>(); var visits = new Dictionary<string, double>();
-        var regionLayer = MapRegionLayer.Project(metadata, MapRegionCatalog.LoadJapan());
+        var regionLayer = RegionsFor(metadata);
         var missing = 0; double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
         foreach (var record in report.Records)
         {
@@ -452,7 +455,8 @@ internal sealed partial class MapWorkspace
                 if (!cachedTrails.TryGetValue(record.Id, out var cached) || cached.Summary != record)
                 {
                     var chunk = FootprintFile.Read(FootprintFile.ResolvePath(directories.FootprintsPath, record.RelativePath));
-                    if (chunk.Summary.Id != record.Id || chunk.Summary.CoordinateRevision != "fh6-japan-20261110") { missing++; continue; }
+                    if (chunk.Summary.Id != record.Id || chunk.Summary.MapId != metadata.Id ||
+                        chunk.Summary.CoordinateRevision != TrackWorld.CoordinateRevision(metadata.Id)) { missing++; continue; }
                     var samples = chunk.Points.Where((_, i) => i % stride == 0 || i == chunk.Points.Count - 1)
                         .Select(p => new SummarySample(metadata.WorldToPixel.Transform(p.Position.X, p.Position.Z), p.ElapsedMilliseconds, p.Speed)).ToArray();
                     token.ThrowIfCancellationRequested();

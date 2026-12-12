@@ -1,4 +1,5 @@
 using LazyForza.Seasonal;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -14,19 +15,6 @@ namespace LazyForza.SeasonalPreview.Tests;
 [TestClass]
 public sealed class SeasonalPageRefreshTests
 {
-    [DataTestMethod]
-    [DataRow(-1, 0)]
-    [DataRow(0, 0)]
-    [DataRow(86399, 0)]
-    [DataRow(86400, 1)]
-    [DataRow(259200, 3)]
-    [DataRow(1209600, 6)]
-    public void DailyDefaultUsesMostRecentlyUnlockedItem(int elapsedSeconds, int expected)
-    {
-        var start = new DateTimeOffset(2026, 11, 12, 22, 30, 0, TimeSpan.FromHours(8));
-        Assert.AreEqual(expected, SeasonalPage.DefaultDailyIndex(start, start.AddSeconds(elapsedSeconds), 7));
-    }
-
     [TestMethod]
     public void SparseCatalogRemovesPreviousRacesAndPersistsSelectedUnits() => InWindow((_, host) =>
     {
@@ -69,8 +57,9 @@ public sealed class SeasonalPageRefreshTests
         window.Width = 960;
         window.Height = 640;
         var catalog = SeasonalCatalog.Bundled();
-        var active = catalog.Series[^1];
-        var previous = catalog.Series[^2];
+        var illustrated = catalog.Series.Where(s => s.CoverHash is not null).TakeLast(2).ToArray();
+        var active = illustrated[^1];
+        var previous = illustrated[^2];
         var now = active.Seasons[1].Start.AddDays(1);
         var ledger = SeasonalCompletionLedger.InMemory();
         var summer = previous.Seasons[0];
@@ -107,7 +96,7 @@ public sealed class SeasonalPageRefreshTests
         Choose(active.Number);
         Assert.AreEqual("Autumn", SelectedSeason());
 
-        string SelectedSeason() => AutomationProperties.GetName(Descendants<Button>(page)
+        string SelectedSeason() => AutomationProperties.GetName(Descendants<Button>(Descendants<SeasonSelector>(page).Single())
             .Single(button => AutomationProperties.GetItemStatus(button) == "Selected"));
 
         void Choose(int number, Action<Button>? inspect = null)
@@ -193,7 +182,7 @@ public sealed class SeasonalPageRefreshTests
     public void LivePageRollsOverAndKeepsManuallySelectedHistory() => InWindow((_, host) =>
     {
         var catalog = SeasonalCatalog.Bundled();
-        var weeks = catalog.Series[^1].Seasons;
+        var weeks = catalog.Series.Single(series => series.Number == 7).Seasons;
         var now = weeks[1].End.AddSeconds(-1);
         var page = new SeasonalPage(catalog, () => now, SeasonalUnitSystem.Metric, _ => { }, english: true);
         host.Children.Add(page);
@@ -232,110 +221,160 @@ public sealed class SeasonalPageRefreshTests
         var page = new SeasonalPage(SeasonalCatalog.Read(stream), () => start.AddDays(29), SeasonalUnitSystem.Metric, _ => { }, english);
         page.Select(32, 0);
         host.Children.Add(page);
-        PumpUntil(() => Texts(page).Count(t => t.Text == "2026.12.31 — 2027.01.07") == 3);
+        PumpUntil(() => Texts(page).Any(t => t.Text == "Challenge 1"));
+        Assert.IsTrue(Texts(page).Any(t => t.Text == "2026.12.31 — 2027.01.07"));
         Assert.IsTrue(Texts(page).Any(t => t.Text == "2026.12.31 — 2027.01.28"));
 
         page.Select(32, 1);
-        PumpUntil(() => Texts(page).Count(t => t.Text == "2027.01.07 — 01.14") == 3);
+        PumpUntil(() => Texts(page).Any(t => t.Text == "Challenge 2"));
+        Assert.IsTrue(Texts(page).Any(t => t.Text == "2027.01.07 — 01.14"));
     });
 
-    [TestMethod]
-    public void DailyOnlyChangesOnSelectionWhileWeeklyStillRotates() => InWindow((_, host) =>
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void VersionOneCatalogDisplaysEveryActivityAndUsesTheSameCompletionRecords(bool english) => InWindow((_, host) =>
     {
-        var page = Mount(host);
-        var slots = Descendants<MotionSlot>(page);
-        var daily = slots.Single(s => s.Name == "DailyChallenge");
-        var weekly = slots.Single(s => s.Name == "WeeklyChapter");
-        Assert.IsFalse(daily.AutoRotate); Assert.IsTrue(weekly.AutoRotate);
-        Assert.AreEqual(3, daily.Index);
-        daily.AdvanceRotation(TimeSpan.FromMinutes(5));
-        Assert.AreEqual(3, daily.Index); Assert.AreEqual(0d, daily.Elapsed);
-        daily.Select(1); PumpUntil(() => !daily.IsChanging);
-        daily.AdvanceRotation(TimeSpan.FromMinutes(5));
-        Assert.AreEqual(1, daily.Index); Assert.AreEqual(0d, daily.Elapsed);
-        if (SystemParameters.ClientAreaAnimation)
+        var start = new DateTimeOffset(2026, 12, 3, 22, 30, 0, TimeSpan.FromHours(8));
+        var blueprint = new SeasonalEvent
         {
-            var next = (weekly.Index + 1) % 4;
-            weekly.AdvanceRotation(TimeSpan.FromSeconds(7));
-            PumpUntil(() => !weekly.IsChanging);
-            Assert.AreEqual(next, weekly.Index);
+            Type = "EventLab", ActivityId = "eventlab-tokyo-tower", Name = "接管东京塔", EnglishName = "Take Over Tokyo Tower",
+            Points = 5, Restriction = "个性本土车", EnglishRestriction = "Eclectic Domestics",
+            Requirement = "完成玩家自制 EventLab 锦标赛 · 个性本土车 · 作者 GT Deny · 分享代码 210 885 952",
+            SourceRequirement = "Complete the community-created EventLab championship. Eclectic Domestics. Created by GT Deny. Share code 210 885 952.",
+            Reward = "测试奖励", EnglishReward = "Test reward"
+        };
+        var routes = new[] { "Route A", "Route B", "Route C" };
+        var championships = new[] { "First championship", "Second championship", "Third championship" };
+        var chapters = new[] { "Chapter A", "Chapter B", "Chapter C", "Chapter D" };
+        var other = new[] { "Photo Challenge", "Collectibles", "Horizon Play - Playground Games",
+            "PR Stunt - Danger Sign", "PR Stunt - Speed Trap", "PR Stunt - Speed Zone", "PR Stunt - Drift Zone", "PR Stunt - Trailblazer" };
+        SeasonalEvent[] events =
+        [
+            new() { Type = "Horizon Life - The Trial", Name = "Trial", Points = 10 },
+            ..championships.Select(name => new SeasonalEvent { Type = "Championship", Name = name, Points = 5, Routes = routes }),
+            blueprint,
+            ..other.Select(type => new SeasonalEvent { Type = type, Name = type, Points = 2 }),
+            new() { Type = "Weekly Challenge", Name = "Weekly", Points = 5, Chapters = chapters },
+            ..Enumerable.Range(1, 7).Select(i => new SeasonalEvent
+            {
+                Type = "Daily Challenge", Name = $"Daily {i}", Requirement = $"Daily requirement {i}", Points = 1
+            })
+        ];
+        SeasonalEvent[] shared =
+        [
+            new() { Type = "Monthly Rivals", Name = "Monthly route A", Points = 4 },
+            new() { Type = "Monthly Rivals", Name = "Monthly route B", Points = 4 },
+            new() { Type = "Badge", Name = "Series badge" },
+            new() { Type = "Playlist History", Name = "Historical reward" }
+        ];
+        var seasons = Enumerable.Range(0, 4).Select(i => new SeasonSchedule(
+            start.AddDays(i * 7), start.AddDays((i + 1) * 7), i == 0 ? events : []));
+        using var stream = new System.IO.MemoryStream(JsonSerializer.SerializeToUtf8Bytes(
+            new { schemaVersion = 1, series = new[] { new { number = 8, name = "Test series", seasons, shared } } },
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+        var catalog = SeasonalCatalog.Read(stream);
+        var key = SeasonalActivityKey.Create(8, SeasonalScope.Summer, blueprint);
+        var ledger = SeasonalCompletionLedger.InMemory();
+        ledger.Set([key], true, start);
+        var now = start.AddHours(25);
+        var page = new SeasonalPage(catalog, () => now, SeasonalUnitSystem.Metric, _ => { }, english, ledger);
+        host.Children.Add(page);
+        PumpUntil(() => page.IsLoaded);
+
+        var cards = Descendants<PreviewCard>(page);
+        var races = cards.Where(card => card.Name == "SeasonalRaceCard").ToArray();
+        Assert.HasCount(5, races);
+        foreach (var name in championships)
+        {
+            var card = races.Single(candidate => Texts(candidate).Any(t => t.Text == name));
+            var routeList = Descendants<FrameworkElement>(card).Single(e => e.Name == "SeasonalRaceRoutes");
+            CollectionAssert.IsSubsetOf(routes, Texts(routeList).Select(t => t.Text).ToArray());
         }
+
+        var eventLab = races.Single(card => Texts(card).Any(t => t.Text == "EventLab"));
+        var eventLabTexts = Texts(eventLab).Select(t => t.Text).ToArray();
+        CollectionAssert.IsSubsetOf(new[] { english ? blueprint.EnglishName : blueprint.Name,
+            english ? blueprint.EnglishRestriction : blueprint.Restriction, english ? blueprint.EnglishReward : blueprint.Reward,
+            "GT Deny", "210 885 952" }, eventLabTexts);
+        Assert.IsFalse(eventLabTexts.Any(t => t.Contains("玩家自制") || t.Contains("手动标记") || t.Contains("community-created")));
+        Assert.IsTrue(Texts(eventLab).Any(t => t.Text == (english ? "Completed" : "已完成")));
+
+        var weekly = cards.Single(card => card.Name == "WeeklyChallengeCard");
+        var chapterButtons = Descendants<Button>(weekly).Where(button => button.Name == "WeeklyChapter").ToArray();
+        var chapterDetail = Descendants<ContentRegion>(weekly).Single(region => region.Name == "WeeklyChapterDetail");
+        Assert.HasCount(chapters.Length, chapterButtons);
+        Assert.IsTrue(Texts(chapterDetail).Any(t => t.Text == chapters[1]));
+        for (var i = 0; i < chapterButtons.Length; i++)
+        {
+            chapterButtons[i].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => Texts(chapterDetail).Any(t => t.Text == chapters[i]));
+            Assert.AreEqual(english ? "Selected" : "已选中", AutomationProperties.GetItemStatus(chapterButtons[i]));
+        }
+
+        var daily = cards.Single(card => card.Name == "DailyChallengeCard");
+        var rows = Descendants<Border>(daily).Where(border => border.Name == "DailyChallengeRow").ToArray();
+        Assert.HasCount(7, rows);
+        for (var i = 0; i < rows.Length; i++)
+        {
+            CollectionAssert.IsSubsetOf(new[] { $"Daily {i + 1}", $"Daily requirement {i + 1}" },
+                Texts(rows[i]).Select(t => t.Text).ToArray());
+        }
+        Assert.AreSame(Visuals.Cyan, rows[1].BorderBrush);
+        Assert.AreEqual(2, Descendants<Button>(daily).Count(button => button.Name == "SeasonalCompletionMark" && button.IsEnabled));
+        now = start.AddDays(3);
+        host.Children.Remove(page);
+        host.Children.Add(page);
+        PumpUntil(() => ReferenceEquals(Visuals.Cyan, rows[3].BorderBrush));
+        Assert.AreNotSame(Visuals.Cyan, rows[1].BorderBrush);
+        Assert.IsTrue(Texts(chapterDetail).Any(t => t.Text == chapters[^1]));
+        foreach (var name in other.Concat(new[] { "Monthly route A", "Monthly route B", "Series badge" }))
+            Assert.AreEqual(1, cards.Count(card => Texts(card).Any(t => t.Text == name)), name);
+        Assert.IsFalse(Texts(page).Any(t => t.Text == "Historical reward"));
     });
 
     [TestMethod]
-    public void UnitChangesKeepSelectionsInstancesAndRotationProgress() => InWindow((_, host) =>
+    public void UnitChangesUpdateExpandedRequirementsInPlace() => InWindow((_, host) =>
     {
         var page = Mount(host);
-        var slots = Descendants<MotionSlot>(page);
-        var weekly = slots.Single(s => s.Name == "WeeklyChapter");
-        var daily = slots.Single(s => s.Name == "DailyChallenge");
-        weekly.Select(3); daily.Select(5);
-        PumpUntil(() => !weekly.IsChanging && !daily.IsChanging);
-        if (SystemParameters.ClientAreaAnimation) PumpUntil(() => slots.Any(s => s.Elapsed > 0));
-        var hold = new object(); foreach (var slot in slots) slot.Hold(hold, true);
-        var states = slots.Select(s => (s.Index, s.Elapsed)).ToArray();
         var cards = Descendants<PreviewCard>(page); var lights = Descendants<RaceLight>(page);
-        var dailyContent = daily.Current;
-        if (SystemParameters.ClientAreaAnimation) Assert.IsTrue(states.Any(s => s.Elapsed > 0));
+        var daily = cards.Single(card => card.Name == "DailyChallengeCard");
+        var distance = Texts(daily).Single(t => t.Text == "行驶16.1 km");
 
         page.SetUnits(SeasonalUnitSystem.Imperial);
-        PumpUntil(() => Texts(page).Any(t => t.Text == "行驶10.0 mi"));
-        CollectionAssert.AreEqual(slots, Descendants<MotionSlot>(page));
+        PumpUntil(() => distance.Text == "行驶10.0 mi");
         CollectionAssert.AreEqual(cards, Descendants<PreviewCard>(page));
         CollectionAssert.AreEqual(lights, Descendants<RaceLight>(page));
-        CollectionAssert.AreEqual(states, slots.Select(s => (s.Index, s.Elapsed)).ToArray());
-        Assert.AreSame(dailyContent, daily.Current);
-        Assert.AreEqual(3, weekly.Index); Assert.AreEqual(5, daily.Index);
         AssertChromeOpaque(page, cards);
 
         page.SetUnits(SeasonalUnitSystem.Metric); page.SetUnits(SeasonalUnitSystem.Imperial); page.SetUnits(SeasonalUnitSystem.Metric);
-        PumpUntil(() => Texts(page).Any(t => t.Text == "行驶16.1 km"));
-        CollectionAssert.AreEqual(states, slots.Select(s => (s.Index, s.Elapsed)).ToArray());
-        Assert.AreSame(dailyContent, daily.Current);
-        foreach (var slot in slots) slot.Hold(hold, false);
+        PumpUntil(() => distance.Text == "行驶16.1 km");
+        Assert.AreSame(distance, Texts(daily).Single(t => t.Text == "行驶16.1 km"));
     });
 
     [TestMethod]
     public void SeasonChangesKeepFramesAndUnchangedSharedContentVisible() => InWindow((_, host) =>
     {
         var page = Mount(host);
-        var cards = Descendants<PreviewCard>(page);
-        var monthlyName = Texts(page).Single(t => t.Text == "霜山环道赛");
-        var rewards = cards.Single(card => card.Name == "PlaylistRewards");
+        var rewards = Descendants<PreviewCard>(page).Single(card => card.Name == "PlaylistRewards");
+        var monthly = Descendants<PreviewCard>(page).Where(card => Texts(card).Any(t => t.Text == "每月劲敌")).ToArray();
+        Assert.IsNotEmpty(monthly);
+        var shared = monthly.Append(rewards).ToArray();
         var seriesReward = Texts(rewards).Single(t => t.Text == "2016 Honda S660 Alpha");
-        var detailBackground = Descendants<Border>(page).Single(b => Equals(b.Tag, "DailyDetailBackground"));
         var nonOpaqueFrame = false;
-        EventHandler inspect = (_, _) => nonOpaqueFrame |= cards.Any(c => !IsOpaqueToPage(c, page)) || !IsOpaqueToPage(detailBackground, page);
+        EventHandler inspect = (_, _) => nonOpaqueFrame |= shared.Any(c => !IsOpaqueToPage(c, page));
         CompositionTarget.Rendering += inspect;
         try
         {
             page.Select(7, 2);
-            AssertChromeOpaque(page, cards);
+            AssertChromeOpaque(page, shared);
             PumpUntil(() => !Descendants<ContentRegion>(page).Any(r => r.IsChanging));
-            CollectionAssert.AreEqual(cards, Descendants<PreviewCard>(page));
-            Assert.AreSame(monthlyName, Texts(page).Single(t => t.Text == "霜山环道赛"));
+            CollectionAssert.IsSubsetOf(shared, Descendants<PreviewCard>(page));
             Assert.AreSame(seriesReward, Texts(rewards).Single(t => t.Text == "2016 Honda S660 Alpha"));
-            Assert.IsFalse(nonOpaqueFrame, "A card background faded during a content refresh.");
-            Assert.AreEqual(1d, monthlyName.Opacity); Assert.AreEqual(1d, seriesReward.Opacity);
+            Assert.IsFalse(nonOpaqueFrame, "A shared card faded during a content refresh.");
+            Assert.AreEqual(1d, seriesReward.Opacity);
         }
         finally { CompositionTarget.Rendering -= inspect; }
-    });
-
-    [TestMethod]
-    public void RaceRotationKeepsCardAndLightWhenCategoryIsUnchanged() => InWindow((_, host) =>
-    {
-        var slot = new MotionSlot(3, i =>
-        {
-            var card = Visuals.Panel(Visuals.Text($"Race {i}")); card.SetRaceType("公路"); return card;
-        });
-        host.Children.Add(slot); PumpUntil(() => slot.IsLoaded);
-        var original = (PreviewCard)slot.Current!; var light = Descendants<RaceLight>(slot).Single();
-        slot.Select(1); slot.Select(2);
-        Assert.AreEqual(1d, original.Opacity);
-        PumpUntil(() => !slot.IsChanging);
-        Assert.AreEqual(2, slot.Index); Assert.AreSame(original, slot.Current);
-        Assert.AreSame(light, Descendants<RaceLight>(slot).Single());
-        Assert.IsTrue(Texts(slot).Any(t => t.Text == "Race 2"));
     });
 
     [TestMethod]
@@ -348,18 +387,15 @@ public sealed class SeasonalPageRefreshTests
         host.Children.Add(viewport);
         window.Width = 1440;
         window.Height = 540;
-        var board = (Canvas)page.Content;
+        var board = (FrameworkElement)page.Content;
         PumpUntil(() => board.ActualWidth > 1000 && viewport.ScrollableHeight > 0);
 
-        var daily = Descendants<MotionSlot>(page).Single(slot => slot.Name == "DailyChallenge");
-        var weekly = Descendants<MotionSlot>(page).Single(slot => slot.Name == "WeeklyChapter");
-        daily.Select(0);
-        weekly.Select(0);
-        PumpUntil(() => daily.Index == 0 && weekly.Index == 0);
-        var dailyCard = board.Children.Cast<FrameworkElement>()
-            .Single(child => Descendants<MotionSlot>(child).Contains(daily));
+        var dailyCard = Descendants<PreviewCard>(page).Single(card => card.Name == "DailyChallengeCard");
+        var cards = Descendants<PreviewCard>(page);
+        var races = cards.Where(card => card.Name == "SeasonalRaceCard").ToArray();
         var mark = Descendants<Button>(dailyCard).First(button => button.Name == "SeasonalCompletionMark" && button.IsEnabled);
-        Assert.IsTrue(Canvas.GetLeft(dailyCard) > 0);
+        Assert.IsTrue(dailyCard.TranslatePoint(new(), page).X > 0);
+        Assert.AreEqual(2, RaceColumns());
         AssertMarkCaptionFits();
 
         foreach (var width in new[] { 820, 530 })
@@ -368,20 +404,20 @@ public sealed class SeasonalPageRefreshTests
             window.Width = width;
             window.Height = width > 700 ? 560 : 760;
             PumpUntil(() => board.ActualWidth < previousWidth && viewport.ViewportWidth <= width);
-            Assert.AreEqual(0d, Canvas.GetLeft(dailyCard), .01);
+            Assert.AreEqual(0d, dailyCard.TranslatePoint(new(), page).X, .01);
             Assert.AreEqual(0d, viewport.ScrollableWidth, .01);
-            Assert.AreSame(daily, Descendants<MotionSlot>(page).Single(slot => slot.Name == "DailyChallenge"));
-            Assert.AreSame(weekly, Descendants<MotionSlot>(page).Single(slot => slot.Name == "WeeklyChapter"));
-            Assert.AreEqual(0, daily.Index);
-            Assert.AreEqual(0, weekly.Index);
+            CollectionAssert.AreEqual(cards, Descendants<PreviewCard>(page));
+            Assert.AreEqual(width > 700 ? 2 : 1, RaceColumns());
             Assert.AreEqual(SeasonalUnitSystem.Imperial, Descendants<SeasonalPicker>(page).Single(picker => picker.Name == "UnitPicker").SelectedValue);
             AssertMarkCaptionFits();
             viewport.ScrollToEnd();
             PumpUntil(() => viewport.VerticalOffset > 0 && viewport.VerticalOffset >= viewport.ScrollableHeight - 1);
-            var monthly = Texts(page).Single(text => text.Text == "Monthly rivals");
-            var top = monthly.TranslatePoint(new Point(), viewport).Y;
-            Assert.IsTrue(top >= 0 && top + monthly.ActualHeight <= viewport.ViewportHeight);
+            var last = cards[^1];
+            var bottom = last.TranslatePoint(new(0, last.ActualHeight), viewport).Y;
+            Assert.IsTrue(bottom > 0 && bottom <= viewport.ViewportHeight + 1);
         }
+
+        int RaceColumns() => races.Select(card => Math.Round(card.TranslatePoint(new(), page).X)).Distinct().Count();
 
         void AssertMarkCaptionFits()
         {
@@ -396,10 +432,11 @@ public sealed class SeasonalPageRefreshTests
     private static SeasonalPage Mount(Grid host)
     {
         var page = PreviewWindow.CreatePage(); page.SetUnits(SeasonalUnitSystem.Metric); host.Children.Add(page);
-        PumpUntil(() => page.IsLoaded && ((Canvas)page.Content).Children.Cast<UIElement>().All(c => c.Opacity >= .999));
+        var header = ((Panel)page.Content).Children.OfType<Canvas>().Single();
+        PumpUntil(() => page.IsLoaded && header.Children.Cast<UIElement>().All(c => c.Opacity >= .999));
         return page;
     }
-    private static T[] Descendants<T>(DependencyObject root) where T : DependencyObject => RoutePreviewButton.Descendants(root).OfType<T>().ToArray();
+    private static T[] Descendants<T>(DependencyObject root) where T : DependencyObject => Visuals.Descendants(root).OfType<T>().ToArray();
     private static TextBlock[] Texts(DependencyObject root) => Descendants<TextBlock>(root);
     private static bool IsOpaqueToPage(DependencyObject element, SeasonalPage page)
     {
@@ -412,7 +449,7 @@ public sealed class SeasonalPageRefreshTests
     }
     private static void AssertChromeOpaque(SeasonalPage page, PreviewCard[] cards)
     {
-        Assert.AreEqual(1d, page.Opacity); Assert.AreEqual(1d, ((Canvas)page.Content).Opacity);
+        Assert.AreEqual(1d, page.Opacity); Assert.AreEqual(1d, ((FrameworkElement)page.Content).Opacity);
         Assert.IsTrue(cards.All(c => IsOpaqueToPage(c, page)));
     }
 }

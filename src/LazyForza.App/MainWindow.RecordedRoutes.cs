@@ -93,7 +93,7 @@ internal sealed partial class MainWindow
     private async Task AssignRecordedRouteAsync(LapAnalysisModule module, TrackTemplate track)
     {
         await module.FlushPendingLapsAsync();
-        var destinations = store.ListTracks(CurrentTrackSource).Where(summary => !summary.IsRecordOnly &&
+        var destinations = store.DrivingTracks(CurrentTrackSource).Where(summary => !summary.IsRecordOnly &&
                 summary.TimingKind == TrackTimingKind.GameEvent).Select(summary => store.LoadTrack(summary.Id))
             .Where(saved => saved is not null).Select(saved => saved!.Value.Track).ToArray();
         var history = store.LoadLapHistory(track.Id);

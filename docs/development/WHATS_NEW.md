@@ -22,4 +22,6 @@
 
 运行 `./scripts/Test-Client.ps1 -Project Integration -Filter 'FullyQualifiedName~WhatsNewTests|FullyQualifiedName~AboutPageTests'`。通过 `dotnet build src/LazyForza.App/LazyForza.App.csproj -p:Version=1.6.1` 可用独立测试数据检查全新安装和旧版升级，也可查看季节赛与 FORMULA 条目。
 
+1.6.3 的三项亮点为赛后摘要、赛道录入提示和季节赛活动一览。前两项分别读取当前 HUD 布局的独立开关。关闭时检查能否跳到「设置 → HUD → 通知」并聚焦对应开关，开启时检查对应预览。第三项直接打开季节赛。
+
 使用隔离测试数据覆盖首次初始化、跨版本升级、翻页后关闭、同版重启、下一次升级继续展示、设置关闭和手动回看。分别检查单页与多页、中英文和小窗口，逐项点击引导。赛后确认关闭时应滚动并聚焦至 HUD 内对应设置，开启时直接预览弹窗。FORMULA 应展开「设置 → HUD → 显示内容」，仪表盘皮肤与圈速 HUD 开关都可见。两种语言的配图均应保持中文。

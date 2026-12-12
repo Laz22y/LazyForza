@@ -10,6 +10,7 @@ public static class PlaygroundOfficialTrackCatalog
     public const string DisplayName = "Playground 官方赛事";
     internal const string CatalogVersionSetting = "tracks.playgroundOfficialCatalogVersion";
     internal const string CatalogNamesSetting = "tracks.playgroundOfficialCatalogEnglishNames";
+    internal const string CatalogNamesByIdSetting = "tracks.playgroundOfficialEnglishNamesById";
     internal const string CatalogCountSetting = "tracks.playgroundOfficialCatalogCount";
     private const string ResourceName = "LazyForza.Storage.Assets.PlaygroundOfficialTracks.json.gz";
     private const int MaximumCatalogBytes = 96 * 1024 * 1024;
@@ -23,7 +24,7 @@ public static class PlaygroundOfficialTrackCatalog
         ArgumentNullException.ThrowIfNull(store);
         var document = LoadEmbedded();
         var installedVersion = store.GetAppSetting(CatalogVersionSetting);
-        var installedCount = store.CountTracks(TrackCatalogKind.PlaygroundOfficial);
+        var installedCount = store.CountTracks(TrackCatalogKind.PlaygroundOfficial, TrackWorld.Japan);
         var expectedCount = int.TryParse(store.GetAppSetting(CatalogCountSetting), out var count) ? count : document.Tracks.Count;
         if (Version.TryParse(installedVersion, out var version) && version >= Version.Parse(document.Version) &&
             installedCount >= Math.Max(expectedCount, document.Tracks.Count))
@@ -37,14 +38,33 @@ public static class PlaygroundOfficialTrackCatalog
     public static PlaygroundCatalogImportResult InstallUpdate(LazyForzaStore store, PlaygroundTrackCatalogDocument document) =>
         store.ImportPlaygroundCatalog(document, online: true);
 
-    public static IReadOnlyDictionary<string, string> GetEnglishNames(LazyForzaStore store)
+    public static PlaygroundCatalogImportResult? Installed(LazyForzaStore store, string worldId)
     {
-        if (store.GetAppSetting(CatalogNamesSetting) is { } json)
+        var revision = store.GetAppSetting(TrackWorld.Key(CatalogVersionSetting, worldId));
+        var count = store.CountTracks(TrackCatalogKind.PlaygroundOfficial, worldId);
+        return Version.TryParse(revision, out _) && count > 0 &&
+            int.TryParse(store.GetAppSetting(TrackWorld.Key(CatalogCountSetting, worldId)), out var expected) && count >= expected
+            ? new(revision, count, 0) { WorldId = worldId } : null;
+    }
+
+    public static IReadOnlyDictionary<string, string> GetEnglishNames(LazyForzaStore store, string worldId = TrackWorld.Japan)
+    {
+        if (store.GetAppSetting(TrackWorld.Key(CatalogNamesSetting, worldId)) is { } json)
         {
             try { return JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new(); }
             catch (JsonException) { }
         }
         return new Dictionary<string, string>();
+    }
+
+    public static IReadOnlyDictionary<Guid, string> GetEnglishNamesById(LazyForzaStore store, string worldId)
+    {
+        if (store.GetAppSetting(TrackWorld.Key(CatalogNamesByIdSetting, worldId)) is { } json)
+        {
+            try { return JsonSerializer.Deserialize<Dictionary<Guid, string>>(json) ?? new(); }
+            catch (JsonException) { }
+        }
+        return new Dictionary<Guid, string>();
     }
 
     public static PlaygroundTrackCatalogDocument LoadEmbedded()
@@ -69,9 +89,9 @@ public static class PlaygroundOfficialTrackCatalog
         }
         var document = JsonSerializer.Deserialize<PlaygroundTrackCatalogDocument>(
             contents.GetBuffer().AsSpan(0, checked((int)contents.Length)), JsonOptions);
-        if (document?.Tracks is not { Count: > 0 and <= 512 } ||
+        if (document?.Tracks is not { Count: > 0 and <= 512 } || !TrackWorld.IsKnown(document.WorldId) ||
             !Version.TryParse(document.Version, out var revision) || revision.Revision < 1 ||
-            document.Tracks.Any(entry => entry is null || !ValidEntry(entry)) ||
+            document.Tracks.Any(entry => entry is null || !ValidEntry(entry) || entry.Track.WorldId != document.WorldId) ||
             document.Tracks.Select(entry => entry.Track.Id).Distinct().Count() != document.Tracks.Count)
             throw new InvalidDataException("Invalid official track catalog snapshot.");
         return document;
@@ -96,13 +116,19 @@ public static class PlaygroundOfficialTrackCatalog
     }
 }
 
-public sealed record PlaygroundCatalogImportResult(string Version, int TotalTracks, int ImportedTracks);
+public sealed record PlaygroundCatalogImportResult(string Version, int TotalTracks, int ImportedTracks)
+{
+    public string WorldId { get; init; } = TrackWorld.Japan;
+}
 
 public sealed record PlaygroundTrackCatalogDocument(
     string Version,
     DateTimeOffset GeneratedAt,
     string Source,
-    IReadOnlyList<PlaygroundTrackCatalogEntry> Tracks);
+    IReadOnlyList<PlaygroundTrackCatalogEntry> Tracks)
+{
+    public string WorldId { get; init; } = TrackWorld.Japan;
+}
 
 public sealed record PlaygroundTrackCatalogEntry(
     TrackTemplate Track,

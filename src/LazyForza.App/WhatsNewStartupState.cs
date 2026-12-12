@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using LazyForza.Domain;
 using LazyForza.Update;
 
 namespace LazyForza.App;
@@ -52,11 +53,11 @@ internal sealed record WhatsNewStartupState(string HighestVersion, string Pendin
         return next with { HighestVersion = current.Value, PendingVersion = next.HasUnshownHighlights(current) ? current.Value : "" };
     }
 
-    internal IReadOnlyList<WhatsNewPage> Pages(UpdateSemanticVersion current, bool seasonalFinishEnabled, bool unseenOnly = false) =>
-        WhatsNewCatalog.PagesThrough(current, seasonalFinishEnabled, unseenOnly ? ShownIds : null,
+    internal IReadOnlyList<WhatsNewPage> Pages(UpdateSemanticVersion current, SeasonalFinishHudSettings notifications, bool unseenOnly = false) =>
+        WhatsNewCatalog.PagesThrough(current, notifications, unseenOnly ? ShownIds : null,
             UpdateSemanticVersion.TryParse(HistoryStartVersion, out var first) ? first : null);
 
-    private bool HasUnshownHighlights(UpdateSemanticVersion current) => Pages(current, false, unseenOnly: true).Count > 0;
+    private bool HasUnshownHighlights(UpdateSemanticVersion current) => Pages(current, new(), unseenOnly: true).Count > 0;
 
     internal bool IsPending(UpdateSemanticVersion current) =>
         current.Value == HighestVersion && current.Value == PendingVersion;

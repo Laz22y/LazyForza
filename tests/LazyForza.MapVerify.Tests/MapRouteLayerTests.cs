@@ -16,6 +16,16 @@ public sealed class MapRouteLayerTests
         { CatalogKind = TrackCatalogKind.PlaygroundOfficial, Category = "公路", LayoutKind = TrackLayoutKind.PointToPoint };
 
     [TestMethod]
+    public void EachWorldProjectsOnlyItsOwnRoutesAtIdenticalCoordinates()
+    {
+        var route = Track(new(2, 3, 4, 0, 1, 0), new(30, 3, 4, 28, 1, 0));
+        var all = new[] { route, route with { Id = Guid.NewGuid(), WorldId = TrackWorld.Dlc1 },
+            route with { Id = Guid.NewGuid(), WorldId = TrackWorld.Dlc2 } };
+        foreach (var track in all)
+            Assert.AreEqual(track.Id, MapRouteLayer.Project(Map() with { Id = track.WorldId }, all).Routes.Single().Id);
+    }
+
+    [TestMethod]
     public void RecordedTracksUseXZWithoutSnappingClampingOrReordering()
     {
         var transform = new MapAffine(2, .1, 200, .2, -3, 400); var map = Map() with { WorldToPixel = transform, PixelToWorld = transform.Inverse() };

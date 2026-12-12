@@ -1,4 +1,5 @@
 using System.IO;
+using LazyForza.Domain;
 using System.Text.Json;
 using LazyForza.Modules.LapAnalysis;
 
@@ -12,9 +13,9 @@ internal sealed class EstateEnrollmentDraftStore
     };
     private readonly string path;
 
-    public EstateEnrollmentDraftStore(string dataRoot)
+    public EstateEnrollmentDraftStore(string dataRoot, string worldId = TrackWorld.Japan)
     {
-        path = Path.Combine(Path.GetFullPath(dataRoot), "EstateEnrollmentDraft.json");
+        path = Path.Combine(Path.GetFullPath(dataRoot), TrackWorld.Key("EstateEnrollmentDraft", worldId) + ".json");
     }
 
     public bool Exists => File.Exists(path);

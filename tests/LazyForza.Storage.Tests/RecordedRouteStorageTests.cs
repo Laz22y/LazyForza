@@ -34,7 +34,9 @@ public sealed class RecordedRouteStorageTests
     }
 
     [TestMethod]
-    public void RecordedLapCommitIsAtomicRetryableAndSurvivesLapOnlyBackup()
+    [DataRow(TrackWorld.Japan)]
+    [DataRow(TrackWorld.Dlc2)]
+    public void RecordedLapCommitIsAtomicRetryableAndSurvivesLapOnlyBackup(string worldId)
     {
         var path = Path.Combine(Path.GetTempPath(), $"recorded-storage-{Guid.NewGuid():N}");
         try
@@ -43,7 +45,7 @@ public sealed class RecordedRouteStorageTests
             var capture = new RecordedLapCapture(Guid.NewGuid(), Guid.NewGuid(), TelemetrySourceKind.Simulator,
                 DateTimeOffset.UnixEpoch, new(1, 4, 800, 2, 8, 8000, "", ""), null, true, null,
                 Enumerable.Range(0, 201).Select(i => new LapSample(0, i * .1, 50, 5000, 4, 1, 0, 0, i * 5, 0, 0)).ToArray())
-            { FinishConfirmed = true };
+            { WorldId = worldId, FinishConfirmed = true };
             var result = RecordedRouteAnalysis.Build(capture, true)!;
             var invalid = result.Lap with { Segments = [result.Lap.Segments[0], result.Lap.Segments[0]] };
             Assert.ThrowsExactly<InvalidOperationException>(() => store.SaveRecordedLap(capture, result.Track, result.Sectors, invalid));
@@ -59,6 +61,8 @@ public sealed class RecordedRouteStorageTests
             using var restored = new LazyForzaStore(path + "-restored.db");
             new DataBackupService(restored, "test").Import(path + ".lfzbackup", BackupImportMode.Merge);
             Assert.IsTrue(restored.LoadTrack(result.Track.Id)!.Value.Track.IsRecordOnly);
+            Assert.AreEqual(worldId, restored.LoadTrack(result.Track.Id)!.Value.Track.WorldId);
+            Assert.AreEqual(worldId, restored.LoadPendingLapCaptures("simulator").Single().WorldId);
             Assert.AreEqual(result.Lap.TrackRevision, restored.LoadLap(result.Lap.Id)!.TrackRevision);
             Assert.HasCount(1, restored.LoadPendingLapCaptures("simulator"));
             Assert.AreEqual(0, restored.CountTracks(TrackCatalogKind.UserCustom));

@@ -160,9 +160,9 @@ internal sealed partial class MainWindow
             invalid.Text = diagnostics.InvalidPackets.ToString("N0");
             if (pageRefresh.ShouldRefreshOverviewStorage(DateTimeOffset.UtcNow))
             {
-                pageRefresh.UpdateOverviewStorage(store.CountLaps(CurrentTrackSource), store.CountTracks(CurrentTrackSource), DateTimeOffset.UtcNow);
-                var tracks = store.ListTracks(CurrentTrackSource).ToDictionary(t => t.Id);
-                var recent = store.LoadRecentLapSummaries(CurrentTrackSource);
+                var tracks = store.DrivingTracks(CurrentTrackSource).ToDictionary(t => t.Id);
+                pageRefresh.UpdateOverviewStorage(tracks.Values.Sum(t => t.Laps), tracks.Count, DateTimeOffset.UtcNow);
+                var recent = store.LoadRecentLapSummaries(CurrentTrackSource, worldId: store.DrivingWorldId);
                 recentRows.Children.Clear();
                 foreach (var record in recent)
                 {

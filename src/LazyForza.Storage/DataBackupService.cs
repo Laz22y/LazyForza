@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using LazyForza.Domain;
 
 namespace LazyForza.Storage;
 
@@ -90,7 +91,7 @@ public sealed class DataBackupService
         new("TrackTemplates",
             ["Id", "Name", "Direction", "Source", "GameBuild", "LengthMeters", "ToleranceMeters",
                 "Confidence", "CaptureLapCount", "CreatedAt", "UpdatedAt", "LayoutKind",
-                "CatalogKind", "Category", "TimingKind", "IsRecordOnly"],
+                "CatalogKind", "Category", "TimingKind", "IsRecordOnly", "WorldId"],
             ["Id"]),
         new("TrackPoints",
             ["TrackId", "PointIndex", "X", "Y", "Z", "S", "TangentX", "TangentZ"],
@@ -624,6 +625,9 @@ public sealed class DataBackupService
         var sourceTrackRows = trackTemplates.Rows
             .Where(row => row[0] is not null)
             .ToDictionary(row => row[0]!, StringComparer.OrdinalIgnoreCase);
+        foreach (var current in store.QueryBackupRows("SELECT Id,WorldId FROM TrackTemplates;"))
+            if (sourceTrackRows.TryGetValue(current[0]!, out var incoming) && incoming[16] != current[1])
+                throw new InvalidDataException("Backup track belongs to a different world.");
         var importedTrackContentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (trackId, row) in sourceTrackRows)
         {
@@ -743,9 +747,13 @@ public sealed class DataBackupService
         ];
         var tables = payload.Tables.Select(table =>
         {
-            if (table.Name == "TrackTemplates" && table.Columns.SequenceEqual(Spec("TrackTemplates").Columns[..^1], StringComparer.Ordinal))
+            if (table.Name == "TrackTemplates" && table.Columns.Length is 15 or 16 &&
+                table.Columns.SequenceEqual(Spec("TrackTemplates").Columns[..table.Columns.Length], StringComparer.Ordinal))
+            {
+                string?[] suffix = table.Columns.Length == 15 ? ["0", TrackWorld.Japan] : [TrackWorld.Japan];
                 return new BackupTableData(table.Name, Spec("TrackTemplates").Columns,
-                    table.Rows.Select(row => row.Concat(new string?[] { "0" }).ToArray()).ToList());
+                    table.Rows.Select(row => row.Concat(suffix).ToArray()).ToList());
+            }
             if (string.Equals(table.Name, "Laps", StringComparison.Ordinal) &&
                 (table.Columns.SequenceEqual(legacyLapColumns, StringComparer.Ordinal) ||
                  table.Columns.SequenceEqual(legacyLapColumns.Append("PlayerCode"), StringComparer.Ordinal) ||
@@ -786,6 +794,8 @@ public sealed class DataBackupService
                 throw new InvalidDataException($"备份表结构不匹配：{table.Name}。");
             if (table.Rows.Any(row => row.Length != spec.Columns.Length))
                 throw new InvalidDataException($"备份表行长度不匹配：{table.Name}。");
+            if (table.Name == "TrackTemplates" && table.Rows.Any(row => !TrackWorld.IsKnown(row[16])))
+                throw new InvalidDataException("备份包含未知的赛道世界。");
         }
     }
 

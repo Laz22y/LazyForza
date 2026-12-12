@@ -22,8 +22,10 @@ public sealed partial class LapAnalysisBehaviorTests
 
             module.ResetTrackLearning();
             Assert.IsTrue(module.IsTrackLearningRequested);
+            Assert.AreEqual(TrackEnrollmentStep.Prepared, module.ManualEnrollment?.Step);
 
             module.CancelTrackLearning();
+            Assert.IsNull(module.ManualEnrollment);
             Assert.IsFalse(module.IsTrackLearningRequested);
             Assert.IsNull(module.CurrentTrack);
         }
@@ -145,14 +147,18 @@ public sealed partial class LapAnalysisBehaviorTests
             var gridPosition = new Vector3F(180, 0, 0);
 
             feed.Send(1, 20, gridPosition, 2.1f);
+            var capture = module.ManualEnrollment;
+            Assert.AreEqual(TrackEnrollmentStep.Learning, capture?.Step);
             Assert.AreEqual(TrackLearningPhase.WaitingForStartLine, Hud(module).Phase);
             feed.Send(1, 0, Position(0), 2.2f);
             feed.Send(1, 1, raceTimeOverride: 2.3f);
             Assert.AreEqual(TrackLearningPhase.CapturingReferenceLap, Hud(module).Phase);
             feed.Drive(1, 2, 239);
+            Assert.AreSame(capture, module.ManualEnrollment);
             feed.Send(2, 0);
 
             Assert.IsNotNull(module.CurrentTrack);
+            Assert.AreEqual(TrackEnrollmentStep.CircuitSaved, module.ManualEnrollment?.Step);
             var learnedStart = module.CurrentTrack.Points[0];
             Assert.IsTrue(Math.Abs(learnedStart.X - Position(0).X) < 1);
             Assert.IsTrue(Math.Abs(learnedStart.X - gridPosition.X) > 10);
@@ -1342,11 +1348,14 @@ public sealed partial class LapAnalysisBehaviorTests
     }
 
     [TestMethod]
-    public void LearnsPointToPointRouteWhenOfficialFinishTimeAppears()
+    [DataRow(TrackWorld.Japan)]
+    [DataRow(TrackWorld.Dlc2)]
+    public void LearnsPointToPointRouteWhenOfficialFinishTimeAppears(string worldId)
     {
         var databasePath = Path.Combine(Path.GetTempPath(), $"lazyforza-point-to-point-learning-{Guid.NewGuid():N}.db");
         try
         {
+            using (var setup = new LazyForzaStore(databasePath)) setup.SetWorldsForNextStartup(new(worldId, EnableDlc2: true));
             using var store = new LazyForzaStore(databasePath);
             var module = new LapAnalysisModule(store, TelemetrySourceKind.Simulator);
             module.SetRecordUnmatchedTracks(true);
@@ -1361,6 +1370,7 @@ public sealed partial class LapAnalysisBehaviorTests
             Assert.IsTrue(Math.Sqrt(module.CurrentTrack.Points[0].DistanceSquaredTo(module.CurrentTrack.Points[^1])) > 900,
                 "Point-to-point templates must retain a distinct finish instead of being closed back to the start.");
             var persisted = store.LoadLatestTrack("simulator")!.Value.Track;
+            Assert.AreEqual(worldId, persisted.WorldId);
             Assert.AreEqual(TrackLayoutKind.PointToPoint, persisted.LayoutKind);
             Assert.AreEqual(module.CurrentTrack.Id, persisted.Id);
         }
@@ -1387,6 +1397,7 @@ public sealed partial class LapAnalysisBehaviorTests
 
             Assert.IsNotNull(module.CurrentTrack,
                 "FH6 may leave LastLap at zero for point-to-point events, so a continuous open route must be finalized at confirmed event exit.");
+            Assert.AreEqual(TrackEnrollmentStep.SprintSaved, module.ManualEnrollment?.Step);
             Assert.AreEqual(TrackLayoutKind.PointToPoint, module.CurrentTrack.LayoutKind);
             Assert.IsTrue(module.CurrentTrack.LengthMeters >= 900);
         }
@@ -1498,11 +1509,13 @@ public sealed partial class LapAnalysisBehaviorTests
     }
 
     [DataTestMethod]
-    [DataRow(TelemetrySourceKind.Live, true, true)]
-    [DataRow(TelemetrySourceKind.Live, true, false)]
-    [DataRow(TelemetrySourceKind.Live, false, false)]
-    [DataRow(TelemetrySourceKind.Replay, true, false)]
-    public void PostRaceSignalsRequireLiveOfficialFinishAndDriving(TelemetrySourceKind source, bool finished, bool publishesLastLap)
+    [DataRow(TelemetrySourceKind.Live, true, true, false)]
+    [DataRow(TelemetrySourceKind.Live, true, false, false)]
+    [DataRow(TelemetrySourceKind.Live, true, true, true)]
+    [DataRow(TelemetrySourceKind.Live, false, false, false)]
+    [DataRow(TelemetrySourceKind.Replay, true, false, false)]
+    public void PostRaceSignalsRequireLiveOfficialFinishAndDriving(
+        TelemetrySourceKind source, bool finished, bool publishesLastLap, bool freeDrivingGap)
     {
         var databasePath = Path.Combine(Path.GetTempPath(), $"lazyforza-post-race-{Guid.NewGuid():N}.db");
         try
@@ -1520,9 +1533,15 @@ public sealed partial class LapAnalysisBehaviorTests
             for (var i = 0; i < 35; i++) feed.SendInactive();
             Assert.HasCount(0, ends, "An inactive stream must not end the competition.");
             // The recovered finish must also work when non-race driving retains the old lap clock.
+            if (freeDrivingGap)
+            {
+                feed.SendFreeRoam();
+                feed.SendFreeRoam(packetGapMilliseconds: 3000);
+            }
             for (var i = 0; i < 21; i++) feed.SendFreeRoam(publishesLastLap ? 0 : 20);
             if (source == TelemetrySourceKind.Live)
             {
+                Assert.IsNull(module.ManualEnrollment, "An ordinary race is not a manual capture request.");
                 Assert.HasCount(1, ends);
                 Assert.AreEqual(session, ends[0].SessionId);
                 Assert.AreEqual(finished ? official.Name : null, ends[0].FinishedOfficialTrack);
@@ -1530,6 +1549,19 @@ public sealed partial class LapAnalysisBehaviorTests
                 Assert.AreEqual(1, ends[0].CarOrdinal);
                 Assert.AreEqual(800, ends[0].PerformanceIndex);
                 Assert.AreEqual(-.2, (ends[0].StartedAt - DateTimeOffset.UnixEpoch).TotalSeconds, .001);
+                if (finished && !freeDrivingGap)
+                {
+                    var summary = ends[0].Summary;
+                    Assert.IsNotNull(summary);
+                    Assert.AreEqual(official.Name, summary.TrackName);
+                    Assert.AreEqual(TrackLayoutKind.PointToPoint, summary.Layout);
+                    Assert.AreEqual(1, summary.ValidLaps);
+                    Assert.AreEqual(20, summary.LastSeconds, .001);
+                    Assert.AreEqual(20, summary.BestSeconds, .001);
+                    Assert.IsNull(summary.ReferenceSeconds);
+                    Assert.IsFalse(summary.NewRecord);
+                }
+                else Assert.IsNull(ends[0].Summary);
             }
             else Assert.HasCount(0, ends);
             for (var i = 0; i < 85; i++) feed.SendFreeRoam();
@@ -1546,6 +1578,43 @@ public sealed partial class LapAnalysisBehaviorTests
         {
             DeleteDatabase(databasePath);
         }
+    }
+
+    [TestMethod]
+    public void RaceSummaryKeepsThePreRaceReferenceThroughRetentionAndAPendingScopeChange()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lazyforza-summary-delta-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var store = new LazyForzaStore(path);
+            var track = SavePointToPointTrack(store, TelemetrySourceKind.Live, TrackCatalogKind.PlaygroundOfficial);
+            var sectors = TrackAlgorithms.CreateSectors(track);
+            var previous = new LapRecord(Guid.NewGuid(), track.Id, track.Direction, TrackAlgorithms.SectorSchemaVersion,
+                Guid.NewGuid(), new(1, 4, 800, 1, 6, 8000, "learning", "learning"), DateTimeOffset.UnixEpoch.AddMinutes(-5),
+                21.2, true, null, sectors.Select(s => new LapSegment(s.Index, 21.2 / sectors.Count, true)).ToArray(), [])
+                { TrackRevision = LapTrackRevision.Create(track) };
+            store.SaveLap(previous);
+            store.SetLapCapacity(1);
+            var module = new LapAnalysisModule(store, TelemetrySourceKind.Live);
+            module.SetDeltaOptions(new(false, LapDeltaComparison.PerformanceIndexBest));
+            var feed = new PointToPointFrameFeed(module, TelemetrySourceKind.Live);
+            var ends = new List<LiveCompetitionEnd>();
+            module.LiveCompetitionEnded += ends.Add;
+            feed.Drive(1, 180);
+            module.SetDeltaOptions(new(false, LapDeltaComparison.TrackBest));
+            feed.Drive(181, 199);
+            feed.Send(200, lastLapOverride: 20);
+            for (var step = 0; step <= 20; step++) feed.SendFreeRoam();
+
+            var summary = ends.Single().Summary;
+            Assert.IsNotNull(summary);
+            Assert.AreEqual(LapDeltaComparison.PerformanceIndexBest, summary.Comparison);
+            Assert.AreEqual(21.2, summary.ReferenceSeconds);
+            Assert.AreEqual(-1.2, summary.DeltaSeconds);
+            Assert.IsTrue(summary.NewRecord);
+            Assert.IsFalse(module.VisibleLaps.Any(lap => lap.Id == previous.Id));
+        }
+        finally { DeleteDatabase(path); }
     }
 
     [DataTestMethod]
@@ -1577,6 +1646,23 @@ public sealed partial class LapAnalysisBehaviorTests
             Assert.AreEqual(session, ends[0].SessionId);
             Assert.AreEqual(official.Name, ends[0].FinishedOfficialTrack);
             Assert.AreEqual(expected, ends[0].Exit);
+            Assert.IsNull(ends[0].Summary, "A summary from the previous session must never appear at the next grid.");
+
+            var finalSession = module.CurrentSessionId;
+            feed.Drive(2, 199);
+            feed.Send(200, lastLapOverride: 20.5f);
+            for (var i = 0; i < 21; i++) feed.SendFreeRoam();
+            Assert.HasCount(2, ends);
+            Assert.AreEqual(finalSession, ends[1].SessionId);
+            Assert.IsNotNull(ends[0].OfficialStageTiming);
+            Assert.IsTrue(ends[0].OfficialStageTiming!.PointToPoint);
+            Assert.AreEqual(20, ends[0].OfficialStageTiming!.Seconds, .001);
+            Assert.AreEqual(20.5, ends[1].OfficialStageTiming!.Seconds, .001);
+            Assert.IsNotNull(ends[1].Summary);
+            Assert.AreEqual(1, ends[1].Summary!.ValidLaps);
+            Assert.AreEqual(20.5, ends[1].Summary!.LastSeconds, .001);
+            Assert.HasCount(1, ends[1].Summary!.RecentSeconds);
+            Assert.IsNull(ends[1].Summary!.TheoreticalSeconds);
         }
         finally
         {
@@ -1648,8 +1734,26 @@ public sealed partial class LapAnalysisBehaviorTests
             Assert.AreEqual(session, ends[0].SessionId);
             Assert.AreEqual(expectedFinish ? official.Name : null, ends[0].FinishedOfficialTrack);
             Assert.AreEqual(directNextRace ? LiveCompetitionExit.NextCompetition : LiveCompetitionExit.FreeDriving, ends[0].Exit);
+            Assert.AreEqual(expectedFinish, ends[0].OfficialStageTiming is not null);
+            if (expectedFinish)
+            {
+                Assert.IsFalse(ends[0].OfficialStageTiming!.PointToPoint);
+                Assert.IsTrue(ends[0].OfficialStageTiming!.Seconds > 0);
+            }
             Assert.AreEqual(1, ends[0].CarOrdinal);
             Assert.AreEqual(800, ends[0].PerformanceIndex);
+            if (expectedFinish && !directNextRace)
+            {
+                var summary = ends[0].Summary;
+                Assert.IsNotNull(summary);
+                Assert.AreEqual(TrackLayoutKind.Circuit, summary.Layout);
+                Assert.AreEqual(2, summary.ValidLaps);
+                Assert.IsTrue(summary.BestSeconds <= summary.LastSeconds);
+                Assert.AreEqual(summary.BestSeconds, ends[0].OfficialStageTiming!.Seconds);
+                Assert.IsNull(summary.ReferenceSeconds, "The first lap of the same session is not pre-race history.");
+                Assert.HasCount(2, summary.RecentSeconds);
+            }
+            else Assert.IsNull(ends[0].Summary);
         }
         finally
         {
@@ -1974,8 +2078,9 @@ public sealed partial class LapAnalysisBehaviorTests
             arrivalTime += TimeSpan.FromMilliseconds(100);
         }
 
-        public void SendFreeRoam(float currentLap = 0)
+        public void SendFreeRoam(float currentLap = 0, int packetGapMilliseconds = 0)
         {
+            arrivalTime += TimeSpan.FromMilliseconds(packetGapMilliseconds);
             var raw = new Fh6RawTelemetry
             {
                 IsRaceOn = 1,

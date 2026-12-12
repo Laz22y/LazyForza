@@ -18,7 +18,7 @@ internal sealed partial class MainWindow
             "回放工作台",
             "选择单圈或打开录制，沿时间轴查看驾驶过程。");
         ApplyAnalysisTheme(stack);
-        var tracks = store.ListTracks(CurrentTrackSource)
+        var tracks = store.DrivingTracks(CurrentTrackSource)
             .Where(track => track.Laps > 0)
             .OrderByDescending(track => track.Laps)
             .ThenBy(track => track.Name, StringComparer.CurrentCulture)

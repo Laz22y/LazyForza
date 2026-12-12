@@ -62,7 +62,8 @@ public sealed record OverlayLayout(
 
 public sealed record SeasonalFinishHudSettings(
     bool Enabled = false, double? Left = null, double? Top = null,
-    double Scale = 1, double Opacity = 1, double Seconds = 12)
+    double Scale = 1, double Opacity = 1, double Seconds = 12, bool ShowRaceSummary = false,
+    bool ShowTrackEnrollment = true)
 {
     public const double CardWidth = 350;
     public const double CardHeight = 191;

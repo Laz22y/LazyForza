@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Automation;
 using System.Windows.Threading;
 using LazyForza.Domain;
+using LazyForza.Modules.LapAnalysis;
 using LazyForza.Overlay;
 
 namespace LazyForza.App;
@@ -23,7 +24,8 @@ internal sealed partial class MainWindow
         var reveal = hudSettingsToReveal;
         hudSettingsToReveal = null;
         if (reveal == WhatsNewAction.ConfigureFormulaHud) hudAppearanceExpanded = true;
-        if (reveal == WhatsNewAction.ConfigureSeasonalFinish) seasonalFinishHudExpanded = true;
+        if (reveal is WhatsNewAction.ConfigureSeasonalFinish or WhatsNewAction.ConfigureRaceSummary or WhatsNewAction.ConfigureEnrollment)
+            seasonalFinishHudExpanded = true;
         var current = overlay.CurrentLayout;
         var currentDashboardWidgets = DashboardWidgetLayoutSettings.Normalize(
             current.DashboardWidgets, current.DashboardThemeId);
@@ -465,10 +467,23 @@ internal sealed partial class MainWindow
         var seasonalItems = new StackPanel();
         var seasonalEnabled = new CheckBox
         {
-            Content = AppLocalization.Text("settings.hud.seasonalEnabled", "显示赛后确认弹窗"),
+            Content = AppLocalization.Text("settings.hud.seasonalEnabled", "显示季节赛确认"),
             IsChecked = seasonal.Enabled, Margin = new(0, 0, 0, 10)
         };
         seasonalItems.Children.Add(seasonalEnabled);
+        var raceSummaryEnabled = new CheckBox
+        {
+            Content = AppLocalization.Text("settings.hud.raceSummaryEnabled", "显示赛后摘要"),
+            IsChecked = seasonal.ShowRaceSummary, Margin = new(0, 0, 0, 10)
+        };
+        seasonalItems.Children.Add(raceSummaryEnabled);
+        var enrollmentEnabled = new CheckBox
+        {
+            Content = AppLocalization.Text("settings.hud.trackEnrollment", "显示赛道录入提示"),
+            IsChecked = seasonal.ShowTrackEnrollment, Margin = new(0, 0, 0, 10)
+        };
+        AutomationProperties.SetAutomationId(enrollmentEnabled, "hud-track-enrollment");
+        seasonalItems.Children.Add(enrollmentEnabled);
         var seasonalScale = AddValueSlider(seasonalItems,
             AppLocalization.Text("settings.hud.seasonalSize", "弹窗大小"), "", seasonal.Scale,
             OverlayScaleSettings.Minimum, OverlayScaleSettings.Maximum, .05, value => value.ToString("P0"));
@@ -476,21 +491,49 @@ internal sealed partial class MainWindow
             AppLocalization.Text("settings.hud.seasonalOpacity", "弹窗不透明度"), "", seasonal.Opacity,
             .25, 1, .05, value => value.ToString("P0"));
         var seasonalSeconds = AddTimeSlider(seasonalItems,
-            AppLocalization.Text("settings.hud.seasonalSeconds", "弹窗显示时间"), seasonal.Seconds,
+            AppLocalization.Text("settings.hud.seasonalSeconds", "季节赛确认时长"), seasonal.Seconds,
             SeasonalFinishHudSettings.MinimumSeconds, SeasonalFinishHudSettings.MaximumSeconds, 1);
         var seasonalPreview = new Button
         {
-            Content = AppLocalization.Text("settings.hud.seasonalPreview", "预览弹窗"),
+            Content = AppLocalization.Text("settings.hud.playlistConfirmationPreview", "预览季节赛确认"),
             HorizontalAlignment = HorizontalAlignment.Left, Padding = new(10, 4, 10, 4)
         };
         seasonalPreview.Click += async (_, _) => await PreviewSeasonalFinishAsync();
-        seasonalItems.Children.Add(seasonalPreview);
+        var summaryPreview = new Button
+        {
+            Content = AppLocalization.Text("settings.hud.raceSummaryPreview", "预览赛后摘要"),
+            Padding = new(10, 4, 10, 4), Margin = new(8, 0, 0, 0)
+        };
+        summaryPreview.Click += async (_, _) =>
+        {
+            await FlushSettingsAsync();
+            PreviewNotification(WhatsNewAction.PreviewRaceSummary);
+        };
+        var enrollmentPreview = new Button
+        {
+            Content = AppLocalization.Text("settings.hud.trackEnrollmentPreview", "预览录入提示"),
+            Padding = new(10, 4, 10, 4)
+        };
+        enrollmentPreview.Click += async (_, _) =>
+        {
+            await FlushSettingsAsync();
+            PreviewNotification(WhatsNewAction.PreviewEnrollment);
+        };
+        foreach (var preview in new[] { seasonalPreview, summaryPreview, enrollmentPreview })
+            preview.Margin = new Thickness(0, 0, 8, 6);
+        seasonalItems.Children.Add(new WrapPanel { Children = { seasonalPreview, summaryPreview, enrollmentPreview } });
         var seasonalSection = SettingsSectionExpander(
-            AppLocalization.Text("settings.hud.seasonalTitle", "季节赛 · 赛后确认"),
-            AppLocalization.Text("settings.hud.seasonalDetail", "在布局编辑器中拖动位置。"),
+            AppLocalization.Text("settings.hud.seasonalTitle", "通知"),
+            AppLocalization.Text("settings.hud.seasonalDetail", "各类通知共用 HUD 位置。录入提示仅用于手动录入赛道，赛后摘要沿用「当前比赛」的 Delta 对比范围。"),
             seasonalItems, seasonalFinishHudExpanded, expanded => seasonalFinishHudExpanded = expanded);
-        if (reveal == WhatsNewAction.ConfigureSeasonalFinish)
-            RevealHudSettingsOnLoad(seasonalSection, seasonalEnabled);
+        var notificationFocus = reveal switch
+        {
+            WhatsNewAction.ConfigureSeasonalFinish => seasonalEnabled,
+            WhatsNewAction.ConfigureRaceSummary => raceSummaryEnabled,
+            WhatsNewAction.ConfigureEnrollment => enrollmentEnabled,
+            _ => null
+        };
+        if (notificationFocus is not null) RevealHudSettingsOnLoad(seasonalSection, notificationFocus);
         controls.Children.Add(seasonalSection);
 
         var applyStatus = AutoApplyStatus();
@@ -548,7 +591,8 @@ internal sealed partial class MainWindow
             {
                 SeasonalFinishHud = SeasonalFinishHudSettings.Normalize(next.SeasonalFinishHud) with
                 {
-                    Enabled = seasonalEnabled.IsChecked == true, Scale = seasonalScale.Value,
+                    Enabled = seasonalEnabled.IsChecked == true, ShowRaceSummary = raceSummaryEnabled.IsChecked == true,
+                    ShowTrackEnrollment = enrollmentEnabled.IsChecked == true, Scale = seasonalScale.Value,
                     Opacity = seasonalOpacity.Value, Seconds = seasonalSeconds.Value
                 }
             };
@@ -585,6 +629,8 @@ internal sealed partial class MainWindow
         classicLapVisible.Checked += (_, _) => automatic.Request(); classicLapVisible.Unchecked += (_, _) => automatic.Request();
         formulaLapVisible.Checked += (_, _) => automatic.Request(); formulaLapVisible.Unchecked += (_, _) => automatic.Request();
         seasonalEnabled.Checked += (_, _) => automatic.Request(); seasonalEnabled.Unchecked += (_, _) => automatic.Request();
+        raceSummaryEnabled.Checked += (_, _) => automatic.Request(); raceSummaryEnabled.Unchecked += (_, _) => automatic.Request();
+        enrollmentEnabled.Checked += (_, _) => automatic.Request(); enrollmentEnabled.Unchecked += (_, _) => automatic.Request();
         foreach (var toggle in componentToggles.Values.Concat(estateRaceToggles.Values).Append(reduceMotion).Append(dashboardMotion).Append(shiftIndicators))
         {
             toggle.Checked += (_, _) => automatic.Request();
@@ -709,13 +755,19 @@ internal sealed partial class MainWindow
         };
     }
 
+    private void PreviewNotification(WhatsNewAction action)
+    {
+        var target = ForzaHorizonWindow.CreatePreviewTarget(this);
+        if (action == WhatsNewAction.PreviewRaceSummary)
+            _ = overlay.ShowRaceSummary(OverlayCoordinator.RaceSummaryPreview(), target, preview: true);
+        else if (action == WhatsNewAction.PreviewEnrollment)
+            _ = overlay.ShowEnrollment(EnrollmentNoticeText.Create(new(TrackEnrollmentStep.FirstTrace)), target, preview: true);
+    }
+
     private async Task PreviewSeasonalFinishAsync()
     {
         await FlushSettingsAsync();
-        var prompt = new SeasonalFinishPrompt(
-            AppLocalization.Text("hud.seasonal.demoName", "春日公路巡回"),
-            AppLocalization.Text("hud.seasonal.championship", "季节锦标赛"),
-            "公路", 3, 3, 5);
+        var prompt = OverlayCoordinator.ChampionshipPreview();
         _ = overlay.ShowSeasonalFinish(prompt, ForzaHorizonWindow.CreatePreviewTarget(this), _ => true, preview: true);
     }
 }

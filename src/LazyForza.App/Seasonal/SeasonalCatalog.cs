@@ -1,4 +1,5 @@
 using System.IO;
+using LazyForza.Domain;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -17,6 +18,8 @@ public sealed record SeasonalEvent
     public string Target { get; init; } = "";
     public string Restriction { get; init; } = "";
     public string RaceType { get; init; } = "";
+    public string WorldId { get; init; } = TrackWorld.Japan;
+    public Guid[]? RouteIds { get; init; }
     public string[] Routes { get; init; } = [];
     public string[] Chapters { get; init; } = [];
     public string SourceRequirement { get; init; } = "";
@@ -96,6 +99,8 @@ public sealed class SeasonalCatalog
     private static bool ValidEvents(SeasonalEvent[] events, bool shared = false) => events.All(e => e is not null &&
         !string.IsNullOrWhiteSpace(e.Type) && !string.IsNullOrWhiteSpace(e.Name) && e.Points is not < 0 && e.Threshold is not < 0 &&
         ValidPoints(e) && (e.Type != "Monthly Rivals" || shared) &&
+        TrackWorld.IsKnown(e.WorldId) && (e.RouteIds is null || (e.RouteIds.Length == e.Routes.Length &&
+            !e.RouteIds.Contains(Guid.Empty) && e.RouteIds.Distinct().Count() == e.RouteIds.Length)) &&
         !e.Routes.Any(string.IsNullOrWhiteSpace) && !e.Chapters.Any(string.IsNullOrWhiteSpace) &&
         (e.EnglishRoutes is null || e.EnglishRoutes.Length == e.Routes.Length && !e.EnglishRoutes.Any(string.IsNullOrWhiteSpace)) &&
         (e.EnglishChapters is null || e.EnglishChapters.Length == e.Chapters.Length && !e.EnglishChapters.Any(string.IsNullOrWhiteSpace))) &&

@@ -164,7 +164,8 @@ public partial class App : Application
                 await EnsureDemoVehicleProfilesAsync(store);
             var trackCatalogUpdates = new OfficialTrackCatalogUpdateManager(store, directories);
             var catalogImport = trackCatalogUpdates.ApplyAtStartup(out var trackCatalogError);
-            AppLocalization.SetOfficialTrackNames(PlaygroundOfficialTrackCatalog.GetEnglishNames(store));
+            AppLocalization.SetOfficialTrackNames(PlaygroundOfficialTrackCatalog.GetEnglishNames(store, store.DrivingWorldId),
+                PlaygroundOfficialTrackCatalog.GetEnglishNamesById(store, store.DrivingWorldId));
             var listenAddress = store.GetAppSetting("telemetry.listenAddress") ?? LazyForzaDefaults.TelemetryListenAddress;
             var port = int.TryParse(store.GetAppSetting("telemetry.port"), out var savedPort) && savedPort is > 0 and <= 65535
                 ? savedPort

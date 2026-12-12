@@ -8,7 +8,7 @@
 
 ## 简体中文
 
-当前正式版为 [`1.6.2`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.2)（[GitCode 镜像](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.2)）。地产赛事推荐搭配 RaceServer `0.6.0`，使用协议 v2。
+当前正式版为 [`1.6.3`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.3)（[GitCode 镜像](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.3)）。地产赛事推荐搭配 RaceServer `0.6.0`，使用协议 v2。
 
 <p align="center">
   <a href="https://laz22y.github.io/LazyForza/">官网</a> ·
@@ -19,7 +19,7 @@
 
 LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、不注入 DLL、不修改游戏进程。设置、圈速、车辆学习和录制默认保存在本机。
 
-在季节赛右上角点击系列封面，即可浏览历史系列、活动日期和本地记录积分。官方赛道库支持独立更新，本次加入雪见环道赛（Yukimi Circuit）。
+在「设置 → HUD → 通知」开启赛后摘要，回到自由驾驶即可查看最快圈或完赛用时。手动录入赛道时，HUD 会提示下一步。季节赛现在按活动分卡展示。
 
 ## 功能
 
@@ -39,13 +39,19 @@ LazyForza 通过 FH6 官方 UDP Data Out 获取数据，不读取游戏内存、
 
 ### 季节赛
 
-从侧栏打开「季节赛」，默认显示当前系列和季节。点击右上角的系列封面可浏览各系列的日期和本地记录积分。切换到历史系列时从夏季开始，也可用顶部标签切换四季。活动卡片列出比赛要求、路线、奖励和积分，特技目标支持公英制。联网时应用可从 GitCode 或 GitHub 载入最新目录和封面。离线使用已下载目录或内置的 S01–S07，已缓存的封面也可显示。活动随界面语言显示简中或英文。数据超过覆盖日期后仍可查阅最后一季。
+从侧栏打开「季节赛」，默认显示当前系列和季节。点击右上角的系列封面可浏览各系列的日期和本地记录积分。切换到历史系列时从夏季开始，也可用顶部标签切换四季。活动卡片列出比赛要求、路线、奖励和积分，特技目标支持公英制。联网时应用可从 GitCode 或 GitHub 载入最新目录和封面。离线使用已下载目录或内置的 S01–S09，已缓存的封面也可显示。活动随界面语言显示简中或英文。数据超过覆盖日期后仍可查阅最后一季。
+
+每项锦标赛、终极考验和 EventLab 都有独立卡片。每周挑战按章节查看，七项每日挑战列出完整要求、时间和完成状态。EventLab 可手动标记完成。
 
 在「设置 → 维护 → 官方赛道库」可检查赛道更新。下载后重启应用，新赛道即可用于地图和圈速分析。
 
 进度栏显示已完成活动数和已获积分，各自与本季总数对照。未解锁的每日挑战也计入活动和积分总数。在活动卡片上标记完成，也可一次选择多项。「选择撤销已完成项」会把完成标记换成撤销按钮，再按「确认撤销」保存。季节与系列奖励按本地记录中的积分显示是否达标。每月劲敌完成一次后，四季同步标记完成，每季计 1 分，系列合计 4 分。撤销时同步扣回。
 
-在「设置 → HUD」打开「季节赛 · 赛后确认」，可独立调整弹窗大小、不透明度和显示时间，位置在 HUD 布局编辑器中设置。自动识别限于生效中的锦标赛，支持环道和点到点路线。单人可换车并按任意顺序完成三条路线。多人使用同一辆车连续完赛两场或三场，回到自由驾驶后询问。按 F8 记录完成，按 F9 关闭询问。
+在「设置 → HUD → 通知」打开季节赛确认。弹窗大小、不透明度和确认时长可在设置中调整，位置在 HUD 布局编辑器中设置。自动识别限于生效中的锦标赛，支持环道和点到点路线。单人可换车并按任意顺序完成三条路线。多人使用同一辆车连续完赛两场或三场，回到自由驾驶后询问。按 F8 记录完成，按 F9 关闭询问。
+
+「显示赛后摘要」默认关闭，可在同一处开启。完赛回到自由驾驶后，环道显示最快圈和最近的有效圈速（最多三圈），点到点显示完赛用时。摘要沿用「当前比赛」中的 Delta 对比范围，显示与赛前最佳的差距，刷新纪录时以紫色突出。分段完整时还可查看理论最快圈和差距最大的分段。连续开赛时，普通摘要只展示末场。季节赛确认卡按参赛顺序列出已识别的两场或三场。开启赛后摘要后，每站还会显示最快圈或完赛用时，缺少计时的分站显示「—」。
+
+「显示赛道录入提示」默认开启。主动添加普通赛道、录入地产环道或修改起终点线与维修区时，驾驶中会短暂提示当前步骤、需要重试的原因或保存结果。后台记录未匹配赛道时保持安静。录入提示无需按键，可在「通知」中单独关闭。
 
 ### 地图、足迹与总结
 
@@ -136,7 +142,7 @@ RaceServer 0.6.0 将项目、规则与赛程、赛果记录分开管理。一项
 
 ### 地产赛事直连（实验）
 
-[地产赛事直连房间（实验）](docs/ESTATE_PEER_ROOMS.md)由房主在本机运行赛事服务，其他成员使用邀请代码和密码加入。**直连需要双方的网络环境支持，参与者之间须有可达的 TCP 或 UDP／QUIC 通路。** 客户端 1.6.2 配套房主组件 0.6.0-r6，加入者无需安装组件。连接失败后可交换回执尝试 UDP 与反向 TCP；UDP／QUIC 需要支持 QUIC 的 Windows 11，反向 TCP 需要加入者有可入站地址。房主组件通过 [GitHub](https://github.com/Laz22y/LazyForza.Components/releases)／[GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases) 按需下载并独立更新，支持签名校验、离线导入、项目备份与恢复上一版。
+[地产赛事直连房间（实验）](docs/ESTATE_PEER_ROOMS.md)由房主在本机运行赛事服务，其他成员使用邀请代码和密码加入。**直连需要双方的网络环境支持，参与者之间须有可达的 TCP 或 UDP／QUIC 通路。** 客户端 1.6.3 配套房主组件 0.6.0-r6，加入者无需安装组件。连接失败后可交换回执尝试 UDP 与反向 TCP；UDP／QUIC 需要支持 QUIC 的 Windows 11，反向 TCP 需要加入者有可入站地址。房主组件通过 [GitHub](https://github.com/Laz22y/LazyForza.Components/releases)／[GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases) 按需下载并独立更新，支持签名校验、离线导入、项目备份与恢复上一版。
 
 ## 本地构建
 
@@ -180,11 +186,11 @@ FH6 UDP 不提供官方赛事 ID、对手遥测或调校 ID。推导数据会与
 
 ## English
 
-Current stable release is [`1.6.2`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.2) ([GitCode mirror](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.2)). RaceServer `0.6.0` is recommended for estate racing, using protocol v2.
+Current stable release is [`1.6.3`](https://github.com/Laz22y/LazyForza/releases/tag/v1.6.3) ([GitCode mirror](https://gitcode.com/Laz22y/LazyForza/releases/tag/v1.6.3)). RaceServer `0.6.0` is recommended for estate racing, using protocol v2.
 
 LazyForza is a local telemetry, driving-analysis and estate-racing tool for Forza Horizon 6. It uses only official FH6 UDP Data Out: no game-memory access, DLL injection or game-process modification. Settings, laps, vehicle learning and recordings stay on your PC by default.
 
-Select the cover in the upper right of the Festival Playlist to browse past series, dates, and locally recorded points. The official track catalog now updates independently and includes Yukimi Circuit.
+Enable race summaries in **Settings → HUD → Notifications** to see your best lap or finish time when you return to free roam. HUD tips guide you through manual track recording. Festival Playlist events now have individual cards.
 
 ### Features
 
@@ -203,13 +209,19 @@ The experimental drift HUD is disabled by default and uses local UDP telemetry t
 
 ### Festival Playlist
 
-Open Festival Playlist from the sidebar to see the active season. Select the cover in the upper right to browse series dates and locally recorded points. Past series open in Summer. Use the season tabs to browse the other weeks and choose metric or imperial units for PR stunt targets. The catalog is available in Simplified Chinese and English. The app can load newer catalog data and covers from GitCode or GitHub. Offline, it can display cached covers and use the saved catalog or the bundled S01–S07 data.
+Open Festival Playlist from the sidebar to see the active season. Select the cover in the upper right to browse series dates and locally recorded points. Past series open in Summer. Use the season tabs to browse the other weeks and choose metric or imperial units for PR stunt targets. The catalog is available in Simplified Chinese and English. The app can load newer catalog data and covers from GitCode or GitHub. Offline, it can display cached covers and use the saved catalog or the bundled S01–S09 data.
+
+Championships, The Trial and EventLab have separate cards. Browse the Weekly Challenge by chapter and see the full requirements, timing and completion status of all seven dailies together. Mark EventLab events complete manually.
 
 Check for track catalog updates under **Settings → Maintenance → Official track catalog**. Restart after downloading to use new tracks in the map and lap analysis.
 
 Mark activities complete individually or in a batch. Choose completed items to undo and confirm each removal. The progress bar shows completed activities and earned points against each season's totals, including locked daily challenges. Each completed Monthly Rivals event counts toward all four seasons.
 
-Enable the finish prompt in Settings → HUD. It appears after a supported active championship ends. The app recognizes three solo races or two or three consecutive co-op races before returning to free driving. Press F8 to record completion or F9 to dismiss. Set the size, opacity and duration in HUD settings, and move the prompt with the layout editor.
+Enable the finish prompt in Settings → HUD → Notifications. It appears after a supported active championship ends. The app recognizes three solo races or two or three consecutive co-op races before returning to free driving. Press F8 to record completion or F9 to dismiss. Set the size, opacity and confirmation duration in HUD settings, and move the prompt with the layout editor.
+
+Track recording guidance is on by default. Brief prompts help with manual track recording, estate circuit validation, start/finish line changes and pit lane recording. Background capture of unmatched routes stays silent. You can turn guidance off separately in Notifications.
+
+Race summaries are off by default. Enable them in Notifications to see your best lap, valid lap count and up to three recent valid lap times for circuits, or your finish time for sprints. The summary uses your Current Race Delta comparison. New records appear in purple. Complete sector data can reveal a theoretical best lap and the largest sector loss. After back-to-back races, the regular summary covers the final race. Festival Playlist confirmations list two or three races in the order you drove them. Enable race summaries to see each best lap or finish time. A dash indicates a missing time.
 
 ### Maps, footprints and summaries
 
@@ -287,7 +299,7 @@ RaceServer 0.6.0 separates event projects, rules and schedules, and results for 
 
 ### Direct estate races (experimental)
 
-[Experimental direct rooms](docs/ESTATE_PEER_ROOMS.md) run the race service on the host computer; other participants join with an invitation code and password. **Both networks must support a reachable TCP or UDP/QUIC path.** Client 1.6.2 uses host component 0.6.0-r6, downloaded only by hosts. A connection receipt can try UDP and reverse TCP after an ordinary connection fails. UDP/QUIC requires QUIC-capable Windows 11 on both ends; reverse TCP requires an incoming path to the joining player. The component updates independently through [GitHub](https://github.com/Laz22y/LazyForza.Components/releases) or [GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases), with signed manifests, offline import, project backups and rollback.
+[Experimental direct rooms](docs/ESTATE_PEER_ROOMS.md) run the race service on the host computer; other participants join with an invitation code and password. **Both networks must support a reachable TCP or UDP/QUIC path.** Client 1.6.3 uses host component 0.6.0-r6, downloaded only by hosts. A connection receipt can try UDP and reverse TCP after an ordinary connection fails. UDP/QUIC requires QUIC-capable Windows 11 on both ends; reverse TCP requires an incoming path to the joining player. The component updates independently through [GitHub](https://github.com/Laz22y/LazyForza.Components/releases) or [GitCode](https://gitcode.com/Laz22y/LazyForza.Components/releases), with signed manifests, offline import, project backups and rollback.
 
 ### Development
 

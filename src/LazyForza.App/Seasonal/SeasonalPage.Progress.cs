@@ -124,7 +124,7 @@ public sealed partial class SeasonalPage
         });
         completionToolbar = Panel(row, padding: new(14, 0, 7, 0));
         completionToolbar.Name = "SeasonalCompletionToolbar";
-        layout.Children.Add(completionToolbar);
+        header.Children.Add(completionToolbar);
 
         SeasonalActivityKey[] Pending() => Activities().Where(IsAvailable).Select(e => e.ProgressKey!.Value)
             .Where(k => !completion.IsComplete(k)).ToArray();
@@ -136,19 +136,6 @@ public sealed partial class SeasonalPage
             actions.Children.Add(button);
             return button;
         }
-    }
-
-    private Grid WithFooterMark(UIElement content, Func<SeasonalEvent?> item)
-    {
-        var grid = new Grid();
-        grid.RowDefinitions.Add(new());
-        grid.RowDefinitions.Add(new() { Height = new(28) });
-        grid.Children.Add(content);
-        var mark = CompletionMark(item);
-        mark.Margin = new(0, 0, 8, 0);
-        Grid.SetRow(mark, 1);
-        grid.Children.Add(mark);
-        return grid;
     }
 
     private Grid WithMark(UIElement content, Func<SeasonalEvent?> item, Thickness margin = default, int row = 0)

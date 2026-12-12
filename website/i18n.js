@@ -3,9 +3,14 @@
 
   const STORAGE_KEY = "lazyforza.website.language";
   const ENGLISH = {
-    "1.6.2 发行说明": "1.6.2 release notes",
-    "在季节赛右上角点击系列封面，即可浏览历史系列、活动日期和本地记录积分。官方赛道库支持独立更新，本次加入雪见环道赛（Yukimi Circuit）。": "Select the cover in the upper right of the Festival Playlist to browse past series, dates, and locally recorded points. The official track catalog now updates independently and includes Yukimi Circuit.",
-    "1.6.2 改进季节赛系列浏览，支持独立更新官方赛道库，并加入雪见环道赛。继续兼容 RaceServer 0.6.0 与协议 v2。": "1.6.2 improves Festival Playlist browsing, introduces independent track catalog updates, and adds Yukimi Circuit. It remains compatible with RaceServer 0.6.0 and protocol v2.",
+    "1.6.3 发行说明": "1.6.3 release notes",
+    "赛后查看最快圈和完赛用时，录入赛道时跟随 HUD 提示。季节赛各项赛事独立成卡，七项每日挑战的完整要求集中展示。": "Review your best lap or finish time after a race and follow HUD tips when recording tracks. Playlist events have separate cards, and all seven daily challenges show their full requirements together.",
+    "1.6.3 新增赛后摘要和赛道录入提示，季节赛活动改为独立卡片。继续兼容 RaceServer 0.6.0 与协议 v2。": "Version 1.6.3 adds race summaries, track recording tips and individual Festival Playlist cards. It remains compatible with RaceServer 0.6.0 and protocol v2.",
+    "离线可浏览缓存或内置的 S01–S09 目录。每项锦标赛、终极考验和 EventLab 都有独立卡片。每周挑战分章节查看，七项每日挑战集中显示完整要求、时间和完成状态。EventLab 由用户手动标记完成。": "Browse cached playlists or the bundled S01–S09 offline. Championships, The Trial and EventLab each have their own card. Browse weekly chapters and see all seven daily challenges with full requirements, timing and completion status. Mark EventLab events complete manually.",
+    "HUD 通知": "HUD notifications",
+    "在「设置 → HUD → 通知」开启季节赛确认。完成生效中的锦标赛并回到自由驾驶后，按 F8 记录完成，按 F9 关闭提示。": "Enable Festival Playlist confirmation in Settings → HUD → Notifications. After completing an active championship and returning to free roam, press F8 to record completion or F9 to dismiss.",
+    "赛后摘要默认关闭。开启后，完赛回到自由驾驶时可查看环道最快圈、最近最多三个有效圈的成绩或点到点完赛用时。差距沿用「当前比赛」的 Delta 对比范围。连续开赛时，普通摘要只展示末场。季节赛确认卡按参赛顺序列出已识别的两场或三场。开启赛后摘要后，每站还会显示最快圈或完赛用时，缺少计时的分站显示「—」。": "Race summaries are off by default. Enable them to see your best lap and up to three recent valid laps or your sprint finish time when you return to free roam. Gaps use the Current Race Delta setting. After back-to-back races, the regular summary covers the final race. Festival Playlist confirmations list two or three races in the order you drove them. Enable race summaries to see each best lap or finish time. A dash indicates a missing time.",
+    "赛道录入提示默认开启。手动录入普通赛道、地产环道、起终点线或维修区时，HUD 会提示下一步、重试原因和保存结果。后台记录未匹配赛道时保持静默。三类通知可独立开关和预览。": "Track recording tips are on by default. See the next step, retry guidance and save results while recording custom tracks, estate circuits, start lines or pit lanes. Background recording stays silent. You can switch and preview each notification type independently.",
     "更新官方赛道库": "Update the official track catalog",
     "从侧栏打开「季节赛」，点击右上角的系列封面。弹窗显示各系列的封面、名称、起止日期和本地记录积分。主题色边框和眼睛图标指示正在查看的系列，满分会用金色显示分数和进度条。切换到历史系列时，默认打开夏季，之后可用四季标签切换。": "Open Festival Playlist from the sidebar and select the series cover in the upper right. The picker shows each series’ cover, name, date range, and locally recorded points. A theme-colored border and an eye icon mark the series you’re viewing. A perfect score turns the score and progress bar gold. Past series open in Summer, and you can change seasons using the tabs.",
     "封面随季节赛数据更新，已缓存的图片可以离线查看。部分系列的封面可能显示为占位图。个人完成记录保存在本机。": "Series covers update with the playlist data. Cached covers are available offline. Some series may show a placeholder image. Your completion records stay on your device.",
@@ -19,7 +24,6 @@
     "查看季节赛使用说明": "Read the Festival Playlist guide",
     "选择经典或 FORMULA 仪表盘皮肤，独立开启 FORMULA 圈速 HUD。速度、挡位、转速与换挡提示可自由布局。": "Choose the Classic or FORMULA dashboard skin and enable the separate FORMULA lap HUD. Move speed, gear, RPM and shift cues to suit your layout.",
     "在活动卡片上记录完成，或用「批量标记」一次保存多项。使用「选择撤销已完成项」撤销记录。进度栏同时显示完成数量和积分，奖励达标后会高亮。": "Mark activities on their cards or select several with Mark multiple. Choose completed items to undo to remove records. The progress bar shows completed activities and points, and highlights rewards you have earned.",
-    "在「设置 → HUD」开启「季节赛 · 赛后确认」。完成生效中的锦标赛并回到自由驾驶后，按 F8 记录完成，按 F9 关闭提示。": "Enable Playlist finish confirmation in Settings → HUD. After an active championship ends and you return to free driving, press F8 to record completion or F9 to dismiss.",
     "在「设置 → HUD → 显示内容」选择 FORMULA 仪表盘或开启 FORMULA 圈速 HUD。「关于 → 更新公告 → 新功能」可回看更新亮点。": "Choose the FORMULA dashboard or turn on the FORMULA lap HUD in Settings → HUD → Display. Revisit highlights from About → Release announcements → What's New.",
     "地图、足迹与总结": "Maps, footprints and summaries",
     "按需下载日本地图，查看道路与越野足迹，筛选官方及个人赛道；按日、周、月、年生成本地驾驶总结。": "Download Japan maps on demand, view road and off-road footprints, filter official and personal tracks, and generate local summaries by day, week, month or year.",

@@ -14,6 +14,55 @@ namespace LazyForza.IntegrationTests;
 public sealed class ModuleAndOverlayTests
 {
     [TestMethod]
+    [DataRow("zh-Hans")]
+    [DataRow("en")]
+    public void ChampionshipShowsOnlyMatchedRowsAndHidesTimingWhenDisabled(string language) => WpfTestHost.Run(() =>
+    {
+        var original = System.Globalization.CultureInfo.CurrentUICulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = new(language);
+            var full = OverlayCoordinator.ChampionshipPreview() with { ShowTimes = true };
+            var trial = new SeasonalFinishPrompt(language == "en" ? "Utility Skills" : "实用派车技",
+                language == "en" ? "The Trial · Road" : "终极考验 · 公路", "公路",
+                [new(language == "en" ? "Shikisai Sprint" : "四季彩冲刺赛", new(true, 125.812, true)),
+                 new(language == "en" ? "Tateyama Kurobe Sprint" : "立山黑部冲刺赛", null)], 10, true);
+            var shortCard = SeasonalFinishSurface.PreviewChampionship(trial);
+            var fullCard = SeasonalFinishSurface.PreviewChampionship(full);
+            Assert.IsTrue(shortCard.Height < fullCard.Height);
+            var target = new ForzaHorizonWindowInfo(IntPtr.Zero, "", "", -1920, 0, 1920, 1080, 1.5, "");
+            var settings = new SeasonalFinishHudSettings(Enabled: true, Top: 1050, Scale: 1.25);
+            var pos = SeasonalFinishWindow.Position(settings, target, shortCard.Height);
+            Assert.AreEqual(pos, SeasonalFinishWindow.Position(settings, target, fullCard.Height));
+            Assert.IsTrue(pos.Y + fullCard.Height * settings.Scale <= target.PixelHeight / target.DpiScale);
+
+            byte[] Pixels(SeasonalFinishPrompt prompt)
+            {
+                var visual = SeasonalFinishSurface.PreviewChampionship(prompt);
+                visual.Measure(new Size(visual.Width, visual.Height));
+                visual.Arrange(new Rect(0, 0, visual.Width, visual.Height));
+                var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)visual.Width, (int)visual.Height,
+                    96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                bmp.Render(visual);
+                var pixels = new byte[bmp.PixelWidth * bmp.PixelHeight * 4];
+                bmp.CopyPixels(pixels, bmp.PixelWidth * 4, 0);
+                return pixels;
+            }
+            var changed = full with { Stages = [full.Stages[0] with { Timing = null }, .. full.Stages.Skip(1)] };
+            Assert.IsFalse(Pixels(full).SequenceEqual(Pixels(changed)));
+            Assert.IsTrue(Pixels(full with { ShowTimes = false }).SequenceEqual(Pixels(changed with { ShowTimes = false })));
+            if (Environment.GetEnvironmentVariable("LAZYFORZA_SEASONAL_FINISH_QA") is { Length: > 0 } output)
+            {
+                System.IO.Directory.CreateDirectory(output);
+                foreach (var (name, sample) in new[] { ("three", full), ("two", trial), ("routes", full with { ShowTimes = false }) })
+                    OverlayCoordinator.CaptureSeasonalFinishPng(System.IO.Path.Combine(output, $"{name}-{language}.png"), sample: sample);
+                OverlayCoordinator.CaptureSeasonalFinishPng(System.IO.Path.Combine(output, $"saved-{language}.png"), true, full);
+            }
+        }
+        finally { System.Globalization.CultureInfo.CurrentUICulture = original; }
+    });
+
+    [TestMethod]
     public void EstateRaceDefaultLayoutMatchesTheLatestVerifiedDevelopmentLayout()
     {
         var layout = EstateRaceHudLayoutSettings.Default;
@@ -145,7 +194,7 @@ public sealed class ModuleAndOverlayTests
             Assert.AreEqual(0, placement.OffsetX, 1e-9);
             Assert.AreEqual(0, placement.OffsetY, 1e-9);
         }
-        Assert.AreEqual("1.6.2", LazyForza.App.ApplicationVersionInfo.Display);
+        Assert.AreEqual("1.6.3", LazyForza.App.ApplicationVersionInfo.Display);
     }
 
     [TestMethod]

@@ -20,7 +20,7 @@ public static class RecordedRouteAssociation
         if (source.Points.Count < 2 || target.Points.Count < 2 || source.LengthMeters <= 0 || target.LengthMeters <= 0)
             return new(0, double.PositiveInfinity, 1, double.PositiveInfinity, double.PositiveInfinity, false);
         if (partial) return CompareFragment(source, target);
-        var sameKind = source.Source == target.Source && source.LayoutKind == target.LayoutKind &&
+        var sameKind = source.WorldId == target.WorldId && source.Source == target.Source && source.LayoutKind == target.LayoutKind &&
             source.Direction == target.Direction && source.TimingKind == TrackTimingKind.GameEvent && target.TimingKind == TrackTimingKind.GameEvent;
         var forward = Measure(source, target);
         var reverse = Measure(target, source);
@@ -47,7 +47,7 @@ public static class RecordedRouteAssociation
         }
         return new((double)matched / count, distance / count,
             Math.Abs(source.LengthMeters - target.LengthMeters) / Math.Max(source.LengthMeters, target.LengthMeters),
-            start.DistanceMeters, finishDistance, source.Source == target.Source && source.Direction == target.Direction &&
+            start.DistanceMeters, finishDistance, source.WorldId == target.WorldId && source.Source == target.Source && source.Direction == target.Direction &&
             source.TimingKind == TrackTimingKind.GameEvent && target.TimingKind == TrackTimingKind.GameEvent &&
             source.LengthMeters <= target.LengthMeters * 1.1) { IsPartial = true };
     }
@@ -74,7 +74,7 @@ public static class RecordedRouteAssociation
     public static LapRecord Reproject(LapRecord lap, TrackTemplate source, TrackTemplate target,
         IReadOnlyList<SectorDefinition> sectors, RecordedRouteMatch match)
     {
-        if (source.Source != target.Source || target.TimingKind != TrackTimingKind.GameEvent ||
+        if (source.WorldId != target.WorldId || source.Source != target.Source || target.TimingKind != TrackTimingKind.GameEvent ||
             sectors.Count == 0 || sectors.Any(sector => sector.TrackId != target.Id || sector.SectorSchemaVersion != TrackAlgorithms.SectorSchemaVersion))
             throw new ArgumentException("Incompatible route destination.");
         if (match.IsSevereMismatch)

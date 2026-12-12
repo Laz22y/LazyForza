@@ -15,7 +15,7 @@ internal sealed partial class MainWindow
     {
         var initialState = estateModule.State;
         var packageService = new EstateTrackPackageService(store, CurrentApplicationVersion());
-        var draftStore = new EstateEnrollmentDraftStore(directories.Root);
+        var draftStore = new EstateEnrollmentDraftStore(directories.Root, store.DrivingWorldId);
         var timingButtons = new List<(Guid TrackId, Button Button)>();
         var exportButtons = new List<Button>();
         var deleteButtons = new List<(Guid TrackId, Button Button)>();

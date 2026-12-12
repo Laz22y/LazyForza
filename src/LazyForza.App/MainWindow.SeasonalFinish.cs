@@ -20,14 +20,19 @@ internal sealed partial class MainWindow
         void Ended(LiveCompetitionEnd result)
         {
             if (Dispatcher.HasShutdownStarted) return;
-            _ = Dispatcher.InvokeAsync(() => UseSeasonalFinishEvidenceAsync(result), DispatcherPriority.Background);
+            _ = Dispatcher.InvokeAsync(() => UsePostRaceEvidenceAsync(result), DispatcherPriority.Background);
         }
         laps.LiveCompetitionEnded += Ended;
         Closed += (_, _) => laps.LiveCompetitionEnded -= Ended;
     }
 
-    private async Task UseSeasonalFinishEvidenceAsync(LiveCompetitionEnd result)
+    private async Task UsePostRaceEvidenceAsync(LiveCompetitionEnd result)
     {
+        var summary = result.Summary is { } race && overlay.TimingLayout.SeasonalFinishHud?.ShowRaceSummary == true
+            ? race with { TrackName = AppLocalization.Literal(race.TrackName) }
+            : null;
+        var shown = false;
+
         try
         {
             if (lifetimeCancellation.IsCancellationRequested) return;
@@ -36,7 +41,10 @@ internal sealed partial class MainWindow
                 seasonalSequence.Reset();
                 return;
             }
-            var catalog = await (seasonalCatalog ??= seasonalSource.LoadAsync(lifetimeCancellation.Token));
+            var catalogTask = seasonalCatalog ??= seasonalSource.LoadAsync(lifetimeCancellation.Token);
+            // A slow catalog fetch must not hold up a summary based on local timing.
+            if (!catalogTask.IsCompletedSuccessfully) shown = ShowSummary();
+            var catalog = await catalogTask;
             if (lifetimeCancellation.IsCancellationRequested || overlay.TimingLayout.SeasonalFinishHud?.Enabled != true) return;
             bool? returnedToFreeDriving = result.Exit switch
             {
@@ -46,21 +54,24 @@ internal sealed partial class MainWindow
             };
             var now = DateTimeOffset.UtcNow;
             var stage = new SeasonalRaceStage(result.SessionId, result.StartedAt, result.At, result.FinishedOfficialTrack,
-                returnedToFreeDriving, new(result.CarOrdinal, result.PerformanceIndex));
+                returnedToFreeDriving, new(result.CarOrdinal, result.PerformanceIndex), result.WorldId, result.OfficialTrackId,
+                result.OfficialStageTiming);
             var match = seasonalSequence.Observe(catalog, stage, now);
             if (match?.Activity.ProgressKey is not { } key || seasonalCompletion.IsComplete(key) ||
                 now - result.At > TimeSpan.FromSeconds(8) || !ForzaHorizonWindow.TryFind(out var target)) return;
 
             var item = match.Activity;
-            var localized = item.Localized(AppLocalization.CurrentLanguage == "en");
+            var english = AppLocalization.CurrentLanguage == "en";
+            var localized = item.Localized(english);
             var category = item.Type == "Horizon Life - The Trial"
                 ? AppLocalization.Text("hud.seasonal.trial", "终极考验")
                 : AppLocalization.Text("hud.seasonal.championship", "季节锦标赛");
             if (item.RaceType.Length != 0)
                 category += " · " + AppLocalization.Literal(item.RaceType);
-            var prompt = new SeasonalFinishPrompt(localized.Name, category, item.RaceType,
-                match.FinishedStages, item.Routes.Length, item.Points);
-            _ = overlay.ShowSeasonalFinish(prompt, target, completed =>
+            var rows = match.Stages.Select((stageResult, index) =>
+                new SeasonalFinishStage(match.RouteName(index, english), stageResult.Timing)).ToArray();
+            var prompt = new SeasonalFinishPrompt(localized.Name, category, item.RaceType, rows, item.Points);
+            var confirmed = overlay.ShowSeasonalFinish(prompt, target, completed =>
             {
                 if (!completed) return true;
                 var confirmedAt = DateTimeOffset.UtcNow;
@@ -72,11 +83,31 @@ internal sealed partial class MainWindow
                     return false;
                 }
             }, expiresAt: match.SeasonEndsAt);
+            shown |= confirmed;
         }
         catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
         {
             Trace.TraceWarning("Could not process the seasonal finish evidence: {0}", error.Message);
         }
+        finally
+        {
+            if (!shown) _ = ShowSummary();
+        }
+
+        bool CanShowSummary()
+        {
+            var observedAt = DateTimeOffset.UtcNow;
+            return !lifetimeCancellation.IsCancellationRequested &&
+                   overlay.TimingLayout.SeasonalFinishHud?.ShowRaceSummary == true &&
+                   observedAt - result.At <= TimeSpan.FromSeconds(8) &&
+                   telemetry.Latest is { Source: TelemetrySourceKind.Live } frame &&
+                   observedAt - frame.ArrivalTime <= TimeSpan.FromSeconds(overlay.TimingLayout.LiveHudStaleSeconds) &&
+                   TelemetryContextClassifier.IsDriving(frame.Raw) &&
+                   !TelemetryContextClassifier.IsCompetition(frame.Raw) && frame.Raw.RacePosition == 0;
+        }
+
+        bool ShowSummary() => summary is not null && CanShowSummary() && ForzaHorizonWindow.TryFind(out var target) &&
+                              overlay.ShowRaceSummary(summary, target, CanShowSummary);
     }
 }

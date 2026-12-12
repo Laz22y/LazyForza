@@ -18,6 +18,7 @@ public sealed record TrackSummary(
     string? Category)
 {
     public bool IsRecordOnly { get; init; }
+    public string WorldId { get; init; } = TrackWorld.Japan;
 }
 
 public sealed record VehicleProfileSummary(
@@ -34,7 +35,7 @@ public sealed record VehicleProfileSummary(
 
 public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStore, IDisposable
 {
-    public const int CurrentSchemaVersion = 17;
+    public const int CurrentSchemaVersion = 18;
     public const int MaxLapsPerTrack = 50;
     public const int MaxEstateStrategySamplesPerTrack = 96;
     public const int MaxEstateStrategySamples = 512;
@@ -49,6 +50,7 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         database = new WinSqliteDatabase(databasePath);
         Migrate();
+        Worlds = ReadWorldSettings();
         RefreshLapCapacity();
     }
 
@@ -307,18 +309,19 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
         if (clearExistingLaps)
             sql.Append("DELETE FROM Laps WHERE TrackId=").Append(trackId).Append(";\n");
         sql
-            .Append("INSERT INTO TrackTemplates(Id,Name,Direction,Source,GameBuild,LengthMeters,ToleranceMeters,Confidence,CaptureLapCount,CreatedAt,UpdatedAt,LayoutKind,CatalogKind,Category,TimingKind,IsRecordOnly) VALUES(")
+            .Append("INSERT INTO TrackTemplates(Id,Name,Direction,Source,GameBuild,LengthMeters,ToleranceMeters,Confidence,CaptureLapCount,CreatedAt,UpdatedAt,LayoutKind,CatalogKind,Category,TimingKind,IsRecordOnly,WorldId) VALUES(")
             .Append(trackId).Append(',').Append(Quote(track.Name)).Append(',').Append(track.Direction).Append(',')
             .Append(Quote(track.Source)).Append(',').Append(Quote(track.GameBuild)).Append(',')
             .Append(N(track.LengthMeters)).Append(',').Append(N(track.MatchingToleranceMeters)).Append(',')
             .Append(N(track.Confidence)).Append(',').Append(track.CaptureLapCount).Append(',')
             .Append(Quote(track.CreatedAt.ToString("O"))).Append(',').Append(Quote(track.UpdatedAt.ToString("O"))).Append(',')
             .Append(Quote(track.LayoutKind.ToString())).Append(',').Append(Quote(track.CatalogKind.ToString())).Append(',')
-            .Append(Quote(track.Category)).Append(',').Append(Quote(track.TimingKind.ToString())).Append(',').Append(track.IsRecordOnly ? 1 : 0).Append(") ")
+            .Append(Quote(track.Category)).Append(',').Append(Quote(track.TimingKind.ToString())).Append(',').Append(track.IsRecordOnly ? 1 : 0)
+            .Append(',').Append(Quote(TrackWorld.Require(track.WorldId))).Append(") ")
             .Append("ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name,Direction=excluded.Direction,Source=excluded.Source,GameBuild=excluded.GameBuild,")
             .Append("LengthMeters=excluded.LengthMeters,ToleranceMeters=excluded.ToleranceMeters,Confidence=excluded.Confidence,")
             .Append("CaptureLapCount=excluded.CaptureLapCount,UpdatedAt=excluded.UpdatedAt,LayoutKind=excluded.LayoutKind,")
-            .Append("CatalogKind=excluded.CatalogKind,Category=excluded.Category,TimingKind=excluded.TimingKind,IsRecordOnly=excluded.IsRecordOnly;\n")
+            .Append("CatalogKind=excluded.CatalogKind,Category=excluded.Category,TimingKind=excluded.TimingKind,IsRecordOnly=excluded.IsRecordOnly,WorldId=excluded.WorldId;\n")
             .Append("DELETE FROM TrackPoints WHERE TrackId=").Append(trackId).Append(";\n")
             .Append("DELETE FROM SectorDefinitions WHERE TrackId=").Append(trackId).Append(";\n")
             .Append("DELETE FROM EstateCheckpoints WHERE TrackId=").Append(trackId).Append(";\n")
@@ -410,11 +413,19 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
         return int.Parse(database.QueryText($"SELECT COUNT(*) FROM Laps l JOIN TrackTemplates t ON t.Id=l.TrackId{filter};") ?? "0", CultureInfo.InvariantCulture);
     }
 
-    public IReadOnlyList<TrackSummary> ListTracks(string? source = null)
+    private static string TrackFilter(string? source, string? worldId)
     {
         var filter = source is null ? string.Empty : $" WHERE t.Source={Quote(source)}";
+        if (worldId is not null)
+            filter += (source is null ? " WHERE " : " AND ") + $"t.WorldId={Quote(TrackWorld.Require(worldId))}";
+        return filter;
+    }
+
+    public IReadOnlyList<TrackSummary> ListTracks(string? source = null, string? worldId = null)
+    {
+        var filter = TrackFilter(source, worldId);
         return database.QueryRows(
-        $"SELECT t.Id,t.Name,t.Source,t.LengthMeters,COUNT(l.Id),t.LayoutKind,t.CatalogKind,t.TimingKind,t.Category,t.IsRecordOnly FROM TrackTemplates t LEFT JOIN Laps l ON l.TrackId=t.Id{filter} GROUP BY t.Id ORDER BY t.CatalogKind,t.TimingKind,t.Category,t.Name;")
+        $"SELECT t.Id,t.Name,t.Source,t.LengthMeters,COUNT(l.Id),t.LayoutKind,t.CatalogKind,t.TimingKind,t.Category,t.IsRecordOnly,t.WorldId FROM TrackTemplates t LEFT JOIN Laps l ON l.TrackId=t.Id{filter} GROUP BY t.Id ORDER BY t.CatalogKind,t.TimingKind,t.Category,t.Name;")
         .Select(row => new TrackSummary(
             Guid.Parse(row[0]!),
             row[1] ?? "Unnamed",
@@ -424,18 +435,18 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
             ParseLayoutKind(row[5]),
             ParseCatalogKind(row[6]),
             ParseTimingKind(row[7]),
-            row[8]) { IsRecordOnly = row[9] == "1" })
+            row[8]) { IsRecordOnly = row[9] == "1", WorldId = row[10]! })
         .ToArray();
     }
 
-    public int CountTracks(TrackCatalogKind catalogKind) => int.Parse(
-        database.QueryText($"SELECT COUNT(*) FROM TrackTemplates WHERE CatalogKind={Quote(catalogKind.ToString())} AND IsRecordOnly=0;") ?? "0",
+    public int CountTracks(TrackCatalogKind catalogKind, string? worldId = null) => int.Parse(
+        database.QueryText($"SELECT COUNT(*) FROM TrackTemplates WHERE CatalogKind={Quote(catalogKind.ToString())} AND IsRecordOnly=0{(worldId is null ? "" : $" AND WorldId={Quote(TrackWorld.Require(worldId))}")};") ?? "0",
         CultureInfo.InvariantCulture);
 
     public (TrackTemplate Track, IReadOnlyList<SectorDefinition> Sectors)? LoadLatestTrack(string? source = null)
     {
         var sourceFilter = source is null ? string.Empty : $" WHERE Source={Quote(source)}";
-        var row = database.QueryRows($"SELECT Id,Name,Direction,Source,GameBuild,LengthMeters,ToleranceMeters,Confidence,CaptureLapCount,CreatedAt,UpdatedAt,LayoutKind,CatalogKind,Category,TimingKind,IsRecordOnly FROM TrackTemplates{sourceFilter} ORDER BY UpdatedAt DESC LIMIT 1;").SingleOrDefault();
+        var row = database.QueryRows($"SELECT Id,Name,Direction,Source,GameBuild,LengthMeters,ToleranceMeters,Confidence,CaptureLapCount,CreatedAt,UpdatedAt,LayoutKind,CatalogKind,Category,TimingKind,IsRecordOnly,WorldId FROM TrackTemplates{sourceFilter} ORDER BY UpdatedAt DESC LIMIT 1;").SingleOrDefault();
         if (row is null) return null;
         var id = Guid.Parse(row[0]!);
         var points = database.QueryRows($"SELECT X,Y,Z,S,TangentX,TangentZ FROM TrackPoints WHERE TrackId={Quote(id.ToString())} ORDER BY PointIndex;")
@@ -456,7 +467,7 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
             LayoutKind = ParseLayoutKind(row[11]),
             CatalogKind = ParseCatalogKind(row[12]),
             Category = row[13],
-            TimingKind = ParseTimingKind(row[14]), IsRecordOnly = row[15] == "1"
+            TimingKind = ParseTimingKind(row[14]), IsRecordOnly = row[15] == "1", WorldId = row[16]!
         };
         var sectors = database.QueryRows($"SELECT SectorSchemaVersion,SectorIndex,StartS,EndS,FeatureType,AlgorithmVersion FROM SectorDefinitions WHERE TrackId={Quote(id.ToString())} ORDER BY SectorIndex;")
             .Select(sector => new SectorDefinition(id, int.Parse(sector[0]!, CultureInfo.InvariantCulture), int.Parse(sector[1]!, CultureInfo.InvariantCulture),
@@ -468,7 +479,7 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
 
     public (TrackTemplate Track, IReadOnlyList<SectorDefinition> Sectors)? LoadTrack(Guid trackId)
     {
-        var row = database.QueryRows($"SELECT Id,Name,Direction,Source,GameBuild,LengthMeters,ToleranceMeters,Confidence,CaptureLapCount,CreatedAt,UpdatedAt,LayoutKind,CatalogKind,Category,TimingKind,IsRecordOnly FROM TrackTemplates WHERE Id={Quote(trackId.ToString())} LIMIT 1;").SingleOrDefault();
+        var row = database.QueryRows($"SELECT Id,Name,Direction,Source,GameBuild,LengthMeters,ToleranceMeters,Confidence,CaptureLapCount,CreatedAt,UpdatedAt,LayoutKind,CatalogKind,Category,TimingKind,IsRecordOnly,WorldId FROM TrackTemplates WHERE Id={Quote(trackId.ToString())} LIMIT 1;").SingleOrDefault();
         if (row is null) return null;
         var id = Guid.Parse(row[0]!);
         var points = database.QueryRows($"SELECT X,Y,Z,S,TangentX,TangentZ FROM TrackPoints WHERE TrackId={Quote(id.ToString())} ORDER BY PointIndex;")
@@ -489,7 +500,7 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
             LayoutKind = ParseLayoutKind(row[11]),
             CatalogKind = ParseCatalogKind(row[12]),
             Category = row[13],
-            TimingKind = ParseTimingKind(row[14]), IsRecordOnly = row[15] == "1"
+            TimingKind = ParseTimingKind(row[14]), IsRecordOnly = row[15] == "1", WorldId = row[16]!
         };
         var sectors = database.QueryRows($"SELECT SectorSchemaVersion,SectorIndex,StartS,EndS,FeatureType,AlgorithmVersion FROM SectorDefinitions WHERE TrackId={Quote(id.ToString())} ORDER BY SectorIndex;")
             .Select(sector => new SectorDefinition(id, int.Parse(sector[0]!, CultureInfo.InvariantCulture), int.Parse(sector[1]!, CultureInfo.InvariantCulture),
@@ -566,11 +577,11 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
         return summaries;
     }
 
-    public IReadOnlyList<LapSummary> LoadRecentLapSummaries(string? source = null, int limit = 3)
+    public IReadOnlyList<LapSummary> LoadRecentLapSummaries(string? source = null, int limit = 3, string? worldId = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, MaxLapsPerTrack);
-        var filter = source is null ? string.Empty : $" WHERE t.Source={Quote(source)}";
+        var filter = TrackFilter(source, worldId);
         // Read compact metadata only; the overview never loads sample arrays.
         return ParseLapSummaries(database.QueryRows(
             "SELECT l.Id,l.TrackId,l.Direction,l.SectorSchemaVersion,l.SessionId,l.VehicleFingerprint,l.CarClass,l.PerformanceIndex," +
@@ -953,6 +964,19 @@ public sealed partial class LazyForzaStore : IModuleSettingsStore, IAnalysisStor
                 "CREATE TABLE IF NOT EXISTS Footprints(Id TEXT PRIMARY KEY,StartedAt TEXT NOT NULL,EndedAt TEXT NOT NULL,CarOrdinal INTEGER NOT NULL,Payload TEXT NOT NULL);",
                 "CREATE INDEX IF NOT EXISTS IX_Footprints_Time ON Footprints(StartedAt,EndedAt);",
                 "UPDATE SchemaVersion SET Version=17;"]);
+
+        if (version < 18)
+        {
+            var exists = database.QueryText("SELECT COUNT(*) FROM pragma_table_info('TrackTemplates') WHERE name='WorldId';") == "1";
+            database.ExecuteTransaction([
+                "CREATE TABLE IF NOT EXISTS AppSettings(Key TEXT PRIMARY KEY,Value TEXT NOT NULL,UpdatedAt TEXT NOT NULL);",
+                exists ? "SELECT 1;" : $"ALTER TABLE TrackTemplates ADD COLUMN WorldId TEXT NOT NULL DEFAULT '{TrackWorld.Japan}' " +
+                    $"CHECK(WorldId IN ('{TrackWorld.Japan}','{TrackWorld.Dlc1}','{TrackWorld.Dlc2}'));",
+                "CREATE INDEX IF NOT EXISTS IX_TrackTemplates_World ON TrackTemplates(WorldId,CatalogKind,Source);",
+                "CREATE TRIGGER IF NOT EXISTS TR_TrackWorld BEFORE UPDATE OF WorldId ON TrackTemplates " +
+                    "WHEN NEW.WorldId <> OLD.WorldId BEGIN SELECT RAISE(ABORT,'Track world cannot change'); END;",
+                "UPDATE SchemaVersion SET Version=18;"]);
+        }
 
         if (SchemaVersion != CurrentSchemaVersion) throw new InvalidOperationException("Database schema version is newer than this LazyForza build.");
     }

@@ -133,6 +133,7 @@ internal sealed partial class MainWindow : Window
         this.recorder = recorder;
         this.sourceKind = sourceKind;
         WireSeasonalFinish();
+        var estateEnrollment = moduleManager.Modules.OfType<EstateCircuitModule>().FirstOrDefault();
         this.updateManager = updateManager;
         this.diagnosticCapture = diagnosticCapture;
         this.moduleActivation = moduleActivation;
@@ -166,6 +167,7 @@ internal sealed partial class MainWindow : Window
             releaseBrandLine?.SetReleaseName(ApplicationVersionInfo.ReleaseName);
             UpdateRaceEngineer();
             var lapModule = moduleManager.Modules.OfType<LapAnalysisModule>().FirstOrDefault();
+            UpdateEnrollmentNotifications(lapModule, estateEnrollment);
             if (lapModule is not null) diagnosticCapture.UpdateTrackMatch(lapModule.MatchDiagnostics);
             if (!IsVisible || WindowState == WindowState.Minimized) return;
             RefreshSidebar();
@@ -323,7 +325,7 @@ internal sealed partial class MainWindow : Window
         var module = moduleManager.Modules.OfType<EstateCircuitModule>().Single();
         var enrollment = new EstateCircuitEnrollmentWindow(
             module,
-            new EstateEnrollmentDraftStore(directories.Root)) { Owner = this };
+            new EstateEnrollmentDraftStore(directories.Root, store.DrivingWorldId)) { Owner = this };
         enrollment.Show();
         enrollment.UpdateLayout();
         await Task.Delay(250);
@@ -331,7 +333,7 @@ internal sealed partial class MainWindow : Window
         CollectHanText(enrollment, "estate enrollment", englishHanAudit);
         enrollment.Close();
 
-        var qaTrack = store.ListTracks()
+        var qaTrack = store.DrivingTracks()
             .First(summary => summary.TimingKind == TrackTimingKind.EstateGeometry);
         var loaded = store.LoadTrack(qaTrack.Id)!.Value;
         var definition = store.LoadEstateTrackDefinition(qaTrack.Id)!;
@@ -455,7 +457,7 @@ internal sealed partial class MainWindow : Window
         CollectHanText(join, "estate race join", englishHanAudit);
         join.Close();
 
-        var summary = store.ListTracks(CurrentTrackSource)
+        var summary = store.DrivingTracks(CurrentTrackSource)
             .First(track => track.TimingKind == TrackTimingKind.EstateGeometry);
         var loaded = store.LoadTrack(summary.Id);
         var definition = store.LoadEstateTrackDefinition(summary.Id);
@@ -553,7 +555,7 @@ internal sealed partial class MainWindow : Window
 
     private void EnsureEstateQaTrack()
     {
-        if (store.ListTracks(CurrentTrackSource).Any(track => track.TimingKind == TrackTimingKind.EstateGeometry))
+        if (store.DrivingTracks(CurrentTrackSource).Any(track => track.TimingKind == TrackTimingKind.EstateGeometry))
             return;
 
         var route = Enumerable.Range(0, 181)
@@ -996,7 +998,7 @@ internal sealed partial class MainWindow : Window
         }
 
         var pointToPointTimingApproximate = module.CurrentTrack?.LayoutKind == TrackLayoutKind.PointToPoint;
-        var compatibleTracks = store.ListTracks(CurrentTrackSource)
+        var compatibleTracks = store.DrivingTracks(CurrentTrackSource)
             .Select(item => (
                 Summary: item,
                 Loaded: store.LoadTrack(item.Id),
@@ -1964,7 +1966,7 @@ internal sealed partial class MainWindow : Window
                 13, FontWeights.SemiBold, "AccentBrush")));
         }
 
-        var allTracks = store.ListTracks();
+        var allTracks = store.DrivingTracks();
         var customTracks = allTracks
             .Where(track => !track.IsRecordOnly && track.CatalogKind == TrackCatalogKind.UserCustom &&
                             track.TimingKind == TrackTimingKind.GameEvent &&
@@ -2191,7 +2193,7 @@ internal sealed partial class MainWindow : Window
         root.Children.Add(divider);
 
         var details = new StackPanel { Margin = new Thickness(13, 11, 13, 12) };
-        var name = Label(summary.Name, 15, FontWeights.SemiBold);
+        var name = Label(AppLocalization.TrackName(summary.Id, summary.Name), 15, FontWeights.SemiBold);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.TextWrapping = TextWrapping.NoWrap;
         var trackHeading = new DockPanel();

@@ -84,7 +84,9 @@ public sealed partial class LapAnalysisBehaviorTests
             Assert.IsTrue(module.VisibleLaps.All(lap => lap.IsValid), string.Join(",", module.VisibleLaps.Select(lap => lap.InvalidReason)));
             Assert.IsTrue(module.VisibleLaps.All(lap => lap.TrackRevision == first.TrackRevision));
             var before = store.LoadLapsByIds([first.Id]).Single();
+            Assert.IsNull(module.ManualEnrollment, "Background recording should stay silent.");
             Assert.IsTrue(await module.EnrollRecordedRouteAsync(first.TrackId));
+            Assert.AreEqual(TrackEnrollmentStep.RouteEnrolled, module.ManualEnrollment?.Step);
             var enrolled = store.LoadTrack(first.TrackId)!.Value.Track;
             Assert.IsFalse(enrolled.IsRecordOnly);
             Assert.AreEqual(first.TrackRevision, LapTrackRevision.Create(enrolled));

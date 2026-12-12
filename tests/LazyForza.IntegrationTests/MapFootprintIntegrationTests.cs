@@ -10,12 +10,17 @@ namespace LazyForza.IntegrationTests;
 public sealed class MapFootprintIntegrationTests
 {
     [TestMethod]
-    public async Task RecordingRequiresConsentFlushesOnPauseAndNeverSubscribesToReplay()
+    [DataRow(TrackWorld.Japan)]
+    [DataRow(TrackWorld.Dlc1)]
+    [DataRow(TrackWorld.Dlc2)]
+    public async Task RecordingRequiresConsentFlushesOnPauseAndNeverSubscribesToReplay(string worldId)
     {
         var root = Path.Combine(Path.GetTempPath(), "lfz-map-integration-" + Guid.NewGuid());
         try
         {
             var directories = new DataDirectoryService(root);
+            using (var setup = new LazyForzaStore(directories.DatabasePath))
+                setup.SetWorldsForNextStartup(new(worldId, true, true));
             using var store = new LazyForzaStore(directories.DatabasePath);
             var feed = new Feed();
             await using (var recorder = new FootprintRecorder(feed, store, directories, TelemetrySourceKind.Live, _ => { }))
@@ -39,6 +44,9 @@ public sealed class MapFootprintIntegrationTests
             Assert.AreEqual(2, feed.Disposals);
             var history = store.ListFootprints(DateTimeOffset.MinValue, DateTimeOffset.MaxValue);
             Assert.HasCount(2, history); Assert.AreEqual(78, history.Sum(s => s.DistanceMeters), .001);
+            Assert.IsTrue(history.All(s => s.MapId == worldId && s.CoordinateRevision == TrackWorld.CoordinateRevision(worldId)));
+            foreach (var id in store.Worlds.EnabledWorlds())
+                Assert.HasCount(id == worldId ? 2 : 0, store.ListFootprints(DateTimeOffset.MinValue, DateTimeOffset.MaxValue, worldId: id));
             Assert.IsTrue(history.All(s => File.Exists(FootprintFile.ResolvePath(directories.FootprintsPath, s.RelativePath))));
             var replay = new Feed();
             await using var ignored = new FootprintRecorder(replay, store, directories, TelemetrySourceKind.Replay, _ => { });

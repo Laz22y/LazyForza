@@ -44,7 +44,8 @@ public sealed class FootprintAccumulator(string mapId)
             var id = Guid.NewGuid();
             summary = new(id, mapId, frame.ArrivalTime.ToUniversalTime(), frame.ArrivalTime.ToUniversalTime(),
                 (int)local.Offset.TotalMinutes, raw.CarOrdinal, raw.CarClass, raw.CarPerformanceIndex, raw.DrivetrainType,
-                1, 0, 0, 0, raw.Speed, $"{local:yyyy-MM-dd}/{id:N}.lfzfoot", NumCylinders: raw.NumCylinders, CarGroup: raw.CarGroup);
+                1, 0, 0, 0, raw.Speed, $"{local:yyyy-MM-dd}/{id:N}.lfzfoot", NumCylinders: raw.NumCylinders, CarGroup: raw.CarGroup,
+                CoordinateRevision: TrackWorld.CoordinateRevision(mapId));
             points.Add(new(0, raw.Position, raw.Speed));
             maximumSpeed = raw.Speed; endedAt = frame.ArrivalTime.ToUniversalTime();
         }

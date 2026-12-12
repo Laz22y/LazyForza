@@ -23,6 +23,7 @@ public sealed class MapRouteLayer
         var ids = new HashSet<Guid>(); var result = new List<MapRoute>();
         foreach (var track in tracks)
         {
+            if (TrackWorld.IsKnown(map.Id) && track.WorldId != map.Id) continue;
             if (!ids.Add(track.Id) || track.Points.Count < 2 || !double.IsFinite(track.LengthMeters) || track.LengthMeters <= 0)
                 throw new InvalidDataException("赛道标识、轨迹或长度无效。");
             var points = track.Points.Select(p => map.WorldToPixel.Transform(p.X, p.Z)).ToArray();

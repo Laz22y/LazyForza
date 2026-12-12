@@ -16,11 +16,11 @@ internal sealed class UnmatchedLapCapture
     internal float StartingLastLap { get; }
 
     internal UnmatchedLapCapture(TelemetryFrame frame, Guid sessionId, string? player, bool startConfirmed,
-        TrackTemplate? reference = null, IReadOnlyList<SectorDefinition>? sectors = null)
+        TrackTemplate? reference = null, IReadOnlyList<SectorDefinition>? sectors = null, string worldId = TrackWorld.Japan)
     {
         metadata = new(Guid.NewGuid(), sessionId, frame.Source, frame.ArrivalTime,
             VehicleProfileFingerprint.FromFrame(frame), player, startConfirmed, null, [])
-        { StartedAtEventStart = frame.Raw.CurrentRaceTime <= 0.5 && frame.Raw.CurrentLap <= 0.5,
+        { WorldId = worldId, StartedAtEventStart = frame.Raw.CurrentRaceTime <= 0.5 && frame.Raw.CurrentLap <= 0.5,
             ReferenceTrack = reference, ReferenceSectors = sectors };
         StartingLastLap = frame.Raw.LastLap;
         checkpointAt = frame.ArrivalTime;

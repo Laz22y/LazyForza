@@ -52,9 +52,9 @@ internal sealed partial class MainWindow
 
     private IReadOnlyList<WhatsNewPage> WhatsNewPages(bool unseenOnly = false)
     {
-        var seasonalFinishEnabled = SeasonalFinishHudSettings.Normalize(overlay.CurrentLayout.SeasonalFinishHud).Enabled;
-        return whatsNewStartup?.Pages(WhatsNewVersion, seasonalFinishEnabled, unseenOnly) ??
-            WhatsNewCatalog.PagesThrough(WhatsNewVersion, seasonalFinishEnabled, firstVersion: WhatsNewVersion);
+        var notifications = SeasonalFinishHudSettings.Normalize(overlay.CurrentLayout.SeasonalFinishHud);
+        return whatsNewStartup?.Pages(WhatsNewVersion, notifications, unseenOnly) ??
+            WhatsNewCatalog.PagesThrough(WhatsNewVersion, notifications, firstVersion: WhatsNewVersion);
     }
 
     private bool CanShowPendingWhatsNew()
@@ -97,6 +97,8 @@ internal sealed partial class MainWindow
             switch (window.SelectedAction)
             {
                 case WhatsNewAction.ConfigureSeasonalFinish:
+                case WhatsNewAction.ConfigureRaceSummary:
+                case WhatsNewAction.ConfigureEnrollment:
                 case WhatsNewAction.ConfigureFormulaHud:
                 case WhatsNewAction.OpenHudSettings:
                     selectedSettingsCategory = SettingsCategory.Hud;
@@ -105,6 +107,10 @@ internal sealed partial class MainWindow
                     break;
                 case WhatsNewAction.PreviewSeasonalFinish:
                     await PreviewSeasonalFinishAsync();
+                    break;
+                case WhatsNewAction.PreviewRaceSummary:
+                case WhatsNewAction.PreviewEnrollment:
+                    PreviewNotification(window.SelectedAction.Value);
                     break;
                 case WhatsNewAction.OpenSeasonal:
                     NavigateToPage(SeasonalPageId);

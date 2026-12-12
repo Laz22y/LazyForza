@@ -162,8 +162,8 @@ internal sealed partial class MainWindow
                         "lap.exchange.missingTrack",
                         "本机没有“{0}”的赛道数据。请先导入或录入对应赛道。",
                         package.TrackName));
-            if (embeddedRoute is { } embedded &&
-                (embedded.Track.Source != CurrentTrackSource || localRoute is { } existing &&
+            if (saved.Track.WorldId != store.DrivingWorldId || embeddedRoute is { } embedded &&
+                (embedded.Track.WorldId != store.DrivingWorldId || embedded.Track.Source != CurrentTrackSource || localRoute is { } existing &&
                     LapTrackRevision.Create(existing.Track) != LapTrackRevision.Create(embedded.Track)))
                 throw new InvalidOperationException(AppLocalization.Literal("圈速文件的路线来源或版本与本地数据不一致。"));
             if (saved.Track.Direction != package.Direction ||

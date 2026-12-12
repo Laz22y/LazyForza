@@ -15,6 +15,7 @@ public sealed partial class LazyForzaStore
         lock (lapLibraryGate)
         {
             if (online) CheckPlaygroundUpdate(document);
+            string Key(string key) => TrackWorld.Key(key, document.WorldId);
             var existingIds = online ? ListTracks().Select(track => track.Id).ToHashSet() : [];
             var commands = new List<string>();
             foreach (var entry in document.Tracks)
@@ -34,22 +35,29 @@ public sealed partial class LazyForzaStore
                 }
             }
 
-            var names = document.Tracks.Where(entry => !string.IsNullOrWhiteSpace(entry.EnglishName))
+            var translated = document.Tracks.Where(entry => !string.IsNullOrWhiteSpace(entry.EnglishName)).ToArray();
+            var byId = translated.ToDictionary(entry => entry.Track.Id, entry => entry.EnglishName!);
+            commands.Add(CatalogSettingSql(Key(PlaygroundOfficialTrackCatalog.CatalogNamesByIdSetting), JsonSerializer.Serialize(byId)));
+            // Older installations and text-only labels still resolve unambiguous names within the current world.
+            var names = translated
                 .GroupBy(entry => entry.Track.Name, StringComparer.Ordinal)
                 .Where(group => group.Count() == 1)
                 .ToDictionary(group => group.Key, group => group.First().EnglishName!, StringComparer.Ordinal);
-            commands.Add(CatalogSettingSql(PlaygroundOfficialTrackCatalog.CatalogNamesSetting, JsonSerializer.Serialize(names)));
-            commands.Add(CatalogSettingSql(PlaygroundOfficialTrackCatalog.CatalogCountSetting,
+            commands.Add(CatalogSettingSql(Key(PlaygroundOfficialTrackCatalog.CatalogNamesSetting), JsonSerializer.Serialize(names)));
+            commands.Add(CatalogSettingSql(Key(PlaygroundOfficialTrackCatalog.CatalogCountSetting),
                 document.Tracks.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            commands.Add(CatalogSettingSql(PlaygroundOfficialTrackCatalog.CatalogVersionSetting, document.Version));
+            commands.Add(CatalogSettingSql(Key(PlaygroundOfficialTrackCatalog.CatalogVersionSetting), document.Version));
             database.ExecuteTransaction(commands);
-            return new(document.Version, document.Tracks.Count, document.Tracks.Count);
+            return new(document.Version, document.Tracks.Count, document.Tracks.Count) { WorldId = document.WorldId };
         }
     }
 
     private void CheckPlaygroundUpdate(PlaygroundTrackCatalogDocument document)
     {
-        var installedVersion = GetAppSetting(PlaygroundOfficialTrackCatalog.CatalogVersionSetting);
+        if (!TrackWorld.IsKnown(document.WorldId) || document.Tracks.Count == 0 ||
+            document.Tracks.Any(e => e.Track.WorldId != document.WorldId))
+            throw new InvalidDataException("Official catalog world mismatch.");
+        var installedVersion = PlaygroundOfficialTrackCatalog.Installed(this, document.WorldId)?.Version;
         if (!Version.TryParse(document.Version, out var candidate) ||
             (Version.TryParse(installedVersion, out var installed) && candidate <= installed))
             throw new InvalidDataException("The official track catalog is not newer than the installed revision.");
@@ -59,10 +67,12 @@ public sealed partial class LazyForzaStore
         {
             if (!entries.TryGetValue(summary.Id, out var entry))
             {
-                if (summary.CatalogKind == TrackCatalogKind.PlaygroundOfficial)
+                if (summary.WorldId == document.WorldId && summary.CatalogKind == TrackCatalogKind.PlaygroundOfficial)
                     throw new InvalidDataException($"The update omits official route {summary.Name}.");
                 continue;
             }
+            if (summary.WorldId != document.WorldId)
+                throw new InvalidDataException("An existing track ID cannot move between worlds.");
             // Stable ID promotion is safe only when prior lap and sector references still describe this route.
             var previous = LoadTrack(summary.Id);
             if (previous is null || LapTrackRevision.Create(previous.Value.Track) != LapTrackRevision.Create(entry.Track) ||

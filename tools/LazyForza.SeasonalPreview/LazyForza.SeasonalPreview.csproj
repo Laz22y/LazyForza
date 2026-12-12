@@ -6,6 +6,7 @@
     <ApplicationIcon>../../src/LazyForza.App/Assets/LazyForza.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/LazyForza.Domain/LazyForza.Domain.csproj" />
     <InternalsVisibleTo Include="LazyForza.SeasonalPreview.Tests" />
     <Page Include="../../src/LazyForza.App/Themes/Controls.xaml" Link="Themes/Controls.xaml" />
     <Compile Include="../../src/LazyForza.App/AppWindow.cs" Link="Themes/AppWindow.cs" />

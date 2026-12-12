@@ -61,7 +61,8 @@ public sealed record FootprintInsights(IReadOnlyList<FootprintDay> Days, Footpri
 public sealed class FootprintDateIndex
 {
     private readonly SortedSet<DateOnly> dates;
-    public FootprintDateIndex(IEnumerable<FootprintSummary> summaries, DateOnly today) => dates = new(summaries.Where(FootprintReport.IsUsable)
+    public FootprintDateIndex(IEnumerable<FootprintSummary> summaries, DateOnly today, string worldId = TrackWorld.Japan) =>
+        dates = new(summaries.Where(s => FootprintReport.IsUsable(s, worldId))
         .Select(FootprintReport.LocalDate).Where(d => d <= today));
     public bool HasRecords(DateOnly date, int mode, bool week = false)
     {

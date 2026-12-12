@@ -46,14 +46,15 @@ public sealed record FootprintReport(FootprintRange Range, DateOnly Through, IRe
 {
     public static DateOnly LocalDate(FootprintSummary summary) => DateOnly.FromDateTime(LocalStart(summary));
     private static DateTime LocalStart(FootprintSummary summary) => summary.StartedAt.ToOffset(TimeSpan.FromMinutes(summary.UtcOffsetMinutes)).DateTime;
-    public static bool IsUsable(FootprintSummary summary) => summary.MapId == "fh6-japan" && summary.Source == TelemetrySourceKind.Live &&
+    public static bool IsUsable(FootprintSummary summary, string worldId = TrackWorld.Japan) => TrackWorld.IsKnown(worldId) && summary.MapId == worldId && summary.Source == TelemetrySourceKind.Live &&
         summary.UtcOffsetMinutes is >= -840 and <= 840 && summary.EndedAt >= summary.StartedAt &&
         double.IsFinite(summary.DistanceMeters) && summary.DistanceMeters >= 0 && double.IsFinite(summary.MovingSeconds) && summary.MovingSeconds >= 0 &&
         (summary.DistanceMeters > 0 || summary.MovingSeconds > 0);
 
-    public static FootprintReport Create(IEnumerable<FootprintSummary> summaries, FootprintRange range, DateOnly today)
+    public static FootprintReport Create(IEnumerable<FootprintSummary> summaries, FootprintRange range, DateOnly today,
+        string worldId = TrackWorld.Japan)
     {
-        var records = summaries.Where(IsUsable)
+        var records = summaries.Where(s => IsUsable(s, worldId))
             .Where(s => range.Contains(LocalDate(s)) && LocalDate(s) <= today)
             .GroupBy(s => s.Id).Select(g => g.MaxBy(s => s.EndedAt)!).OrderBy(s => s.StartedAt).ToArray();
         var vehicles = records.GroupBy(s => s.CarOrdinal).Select(g => new FootprintVehicle(g.Key, g.Sum(s => s.DistanceMeters), g.Sum(s => s.MovingSeconds)))

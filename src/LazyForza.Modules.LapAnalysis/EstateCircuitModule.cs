@@ -65,7 +65,10 @@ public sealed record EstateEnrollmentDraft(
     TrackTemplate? ActiveTrack,
     IReadOnlyList<SectorDefinition> ActiveSectors,
     EstateTrackDefinition? ActiveDefinition,
-    double ReferenceLapSeconds);
+    double ReferenceLapSeconds)
+{
+    public string WorldId { get; init; } = TrackWorld.Japan;
+}
 
 public sealed record EstateEnrollmentPreview(
     IReadOnlyList<EstateGatePoint> FirstTrace,
@@ -138,9 +141,11 @@ public sealed record EstatePitEnrollmentPreview(
 /// Explicit, user-selected estate circuit timing. It never consumes FH6 race
 /// clocks or lap counters and therefore cannot be activated by free-roam data.
 /// </summary>
-public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
+public sealed partial class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
 {
     public const string ModuleId = "estate-circuit";
+    public const double MaximumTraceSpeedMps = 4.5;
+    public const double MaximumPitCaptureSpeedKph = 35;
     internal const int HudRefreshIntervalMilliseconds = 100;
     internal const double MaximumTelemetryGapSeconds = 2;
     internal const int MaximumTimestampReorderMilliseconds = 250;
@@ -336,6 +341,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
                 throw new InvalidOperationException("请先停止地产计时或赛道录入，再配置维修区。");
             var loaded = store.LoadTrack(request.TrackId) ??
                          throw new InvalidOperationException("没有找到所选地产环道。");
+            RequireCurrentWorld(loaded.Track);
             var definition = store.LoadEstateTrackDefinition(request.TrackId) ??
                              throw new InvalidOperationException("所选赛道缺少地产计时定义。");
             if (loaded.Track.TimingKind != TrackTimingKind.EstateGeometry)
@@ -360,6 +366,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
                 MinimumServiceSeconds = minimumServiceSeconds,
                 EditScope = scope
             };
+            enrollmentProgress = null;
             pitEditScope = scope;
             originalPitDefinition = definition.Pit;
             pitLaneCapture.Clear();
@@ -617,6 +624,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
     {
         lock (stateGate)
         {
+            if (pitEnrollment is not null) enrollmentProgress = null;
             pitEnrollment = null;
             pitLaneCapture.Clear();
             pitServiceCorners.Clear();
@@ -676,6 +684,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
                 throw new InvalidOperationException("请先结束当前地产流程，再重设起终点线。");
             var loaded = store.LoadTrack(trackId) ??
                          throw new InvalidOperationException("没有找到要修改的地产环道。");
+            RequireCurrentWorld(loaded.Track);
             var definition = store.LoadEstateTrackDefinition(trackId) ??
                              throw new InvalidOperationException("所选赛道缺少地产环道定义。");
             ResetWorkingState();
@@ -942,7 +951,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
                 activeTrack,
                 activeSectors.ToArray(),
                 activeDefinition,
-                referenceLapSeconds);
+                referenceLapSeconds) { WorldId = store.DrivingWorldId };
             ResetAll("地产环道录入已暂存。");
             return draft;
         }
@@ -958,6 +967,8 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
         {
             if (state.IsTimingActive || state.IsEnrollmentActive || pitState.IsActive)
                 throw new InvalidOperationException("请先结束当前地产流程，再恢复暂存。");
+            if (draft.WorldId != store.DrivingWorldId || draft.ActiveTrack is { } saved && saved.WorldId != draft.WorldId)
+                throw new InvalidOperationException("请在录入时的世界恢复暂存。");
             if (!IsSafeDraftPhase(draft.ResumePhase))
                 throw new InvalidDataException("暂存文件中的恢复阶段无效。");
             if (draft.ActiveTrack is not null && draft.ActiveDefinition?.TrackId != draft.ActiveTrack.Id)
@@ -994,6 +1005,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
             if (pitState.IsActive)
                 throw new InvalidOperationException("请先完成或取消维修区录入。");
             var loaded = store.LoadTrack(trackId) ?? throw new InvalidOperationException("没有找到所选赛道。");
+            RequireCurrentWorld(loaded.Track);
             var storedDefinition = store.LoadEstateTrackDefinition(trackId) ??
                              throw new InvalidOperationException("所选赛道缺少地产计时定义。");
             if (storedDefinition.Pit is { } storedPit &&
@@ -1276,6 +1288,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
         referenceLapSeconds = CurrentLapElapsedSeconds(crossing.TimestampMilliseconds, frame.ArrivalTime);
         var track = TrackAlgorithms.BuildTemplate(enrollment.MapName, routeCapture, layoutKind: TrackLayoutKind.Circuit) with
         {
+            WorldId = store.DrivingWorldId,
             Source = trackSource,
             TimingKind = TrackTimingKind.EstateGeometry,
             Category = "地产环道",
@@ -1651,7 +1664,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
 
     private void CaptureTraceSample(List<EstateGatePoint> target, EstateTimedPosition position)
     {
-        if (position.SpeedMetersPerSecond is < 0.4 or > 4.5) return;
+        if (position.SpeedMetersPerSecond is < 0.4 or > MaximumTraceSpeedMps) return;
         var point = new EstateGatePoint(position.X, position.Y, position.Z);
         if (target.Count == 0 || DistanceSquared(target[^1], point) >= 0.01) target.Add(point);
     }
@@ -1721,6 +1734,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
             ProjectionRatio(),
             timingActive,
             enrollmentActive);
+        UpdateEnrollmentProgress(updated);
         Volatile.Write(ref state, updated);
         lastHudUpdateTimestamp = lastUnwrappedTimestamp;
         PublishHud(updated);
@@ -1990,6 +2004,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
 
     private void ResetWorkingState()
     {
+        enrollmentProgress = null;
         enrollment = null;
         fittedGate = null;
         firstTrace.Clear();
@@ -2037,7 +2052,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
         var cutoff = frame.ArrivalTime - TimeSpan.FromSeconds(2);
         while (recentPitSamples.TryPeek(out var sample) && sample.Time < cutoff)
             recentPitSamples.Dequeue();
-        if (pitState.Phase != EstatePitCapturePhase.CapturingLane || frame.Normalized.SpeedKph is < 1.5 or > 35)
+        if (pitState.Phase != EstatePitCapturePhase.CapturingLane || frame.Normalized.SpeedKph is < 1.5 or > MaximumPitCaptureSpeedKph)
             return;
         if (pitLaneCapture.Count == 0 || DistanceSquared(pitLaneCapture[^1], point) >= 0.35 * 0.35)
             pitLaneCapture.Add(point);
@@ -2053,7 +2068,9 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
         string? trackName,
         string statusText,
         string instruction,
-        bool active) =>
+        bool active)
+    {
+        UpdatePitProgress(phase);
         Volatile.Write(ref pitState, new EstatePitEnrollmentState(
             DateTimeOffset.UtcNow,
             phase,
@@ -2066,6 +2083,7 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
             statusText,
             instruction,
             active));
+    }
 
     private void EnsurePitEnrollment()
     {
@@ -2284,6 +2302,12 @@ public sealed class EstateCircuitModule : LazyForzaModuleBase, IHudContribution
             ShareCode = shareCode,
             MapRevision = revision
         };
+    }
+
+    private void RequireCurrentWorld(TrackTemplate track)
+    {
+        if (track.WorldId != store.DrivingWorldId)
+            throw new InvalidOperationException("所选地产环道不属于当前世界。");
     }
 
     private static bool IsSafeDraftPhase(EstateCircuitPhase phase) => phase is

@@ -64,6 +64,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
     private bool trackMatchEverPlausible;
     private bool currentTrackGeometryPlausible = true;
     private bool forceTrackLearning;
+    private volatile TrackEnrollmentProgress? manualEnrollment;
+    public TrackEnrollmentProgress? ManualEnrollment => manualEnrollment;
     private DateTimeOffset? severeDeviationStartedAt;
     private double severeDeviationTravelMeters;
     private Vector3F? severeDeviationPreviousPosition;
@@ -142,8 +144,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         expectedTrackSource = expectedSource is null ? null : TelemetryDataPartition.TrackSource(expectedSource.Value);
         RecoverUnmatchedCaptures();
         ReconcileRecordedRoutes();
-        selectionSettingKey = $"lap.selectedTrack.{expectedTrackSource ?? "all"}";
-        foreach (var candidateId in store.ListTracks(expectedTrackSource).Select(candidate => candidate.Id))
+        selectionSettingKey = TrackWorld.Key($"lap.selectedTrack.{expectedTrackSource ?? "all"}", store.DrivingWorldId);
+        foreach (var candidateId in store.DrivingTracks(expectedTrackSource).Select(candidate => candidate.Id))
         {
             if (store.LoadTrack(candidateId) is not { } saved || !IsCompatible(saved.Track, saved.Sectors)) continue;
             compatibleTracks.Add(new CompatibleTrack(saved.Track, saved.Sectors));
@@ -151,7 +153,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         store.SetAppSetting(selectionSettingKey, string.Empty);
         if (compatibleTracks.Count == 0)
         {
-            var latestGameEventTrack = store.ListTracks(expectedTrackSource)
+            var latestGameEventTrack = store.DrivingTracks(expectedTrackSource)
                 .Where(summary => summary.TimingKind == TrackTimingKind.GameEvent && !summary.IsRecordOnly)
                 .Select(summary => store.LoadTrack(summary.Id))
                 .Where(saved => saved is not null)
@@ -393,6 +395,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                         : recoveredFinalLap is null
                             ? $"Sustained non-competition driving ended session {sessionId}."
                             : $"Sustained non-competition driving ended session {sessionId}; recovered final lap {recoveredFinalLap.Id} without a timer reset.");
+                    if (forceTrackLearning && !learnedRoute)
+                        manualEnrollment = new(TrackEnrollmentStep.Incomplete);
                     PublishCompetitionEnd(frame, recoveredFinalLap, nextCompetition: false);
                     EndCompetitionSession();
                 }
@@ -499,6 +503,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
             if (rewound)
             {
                 capture.Clear();
+                if (forceTrackLearning && manualEnrollment?.Step != TrackEnrollmentStep.Rewound)
+                    manualEnrollment = new(TrackEnrollmentStep.Rewound);
                 captureArmed = false;
                 captureStartConfirmed = false;
                 captureEligibleForPointToPointFinish = false;
@@ -511,6 +517,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
 
             if (!captureArmed)
             {
+                if (forceTrackLearning && manualEnrollment?.Step != TrackEnrollmentStep.Rewound)
+                    manualEnrollment = new(TrackEnrollmentStep.Learning);
                 capture.Clear();
                 captureArmed = true;
                 captureStartConfirmed = crossed;
@@ -540,6 +548,8 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 }
                 else if (crossed && !captureStartConfirmed)
                 {
+                    if (forceTrackLearning && manualEnrollment?.Step == TrackEnrollmentStep.Rewound)
+                        manualEnrollment = new(TrackEnrollmentStep.Restarted);
                     capture.Clear();
                     captureStartConfirmed = true;
                     captureEligibleForPointToPointFinish = true;
@@ -552,8 +562,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 else if (crossed && captureStartConfirmed && capture.Count >= 40)
                 {
                     var layout = TrackAlgorithms.InferLayout(capture);
-                    CompleteTemplate(frame.Source, layout);
-                    if (layout == TrackLayoutKind.Circuit)
+                    if (CompleteTemplate(frame.Source, layout) && layout == TrackLayoutKind.Circuit)
                     {
                         BeginLap(raw.CurrentLap, raw.LastLap, frame.ArrivalTime);
                         lapArmed = true;
@@ -565,6 +574,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 }
                 else if (crossed)
                 {
+                    if (forceTrackLearning) manualEnrollment = new(TrackEnrollmentStep.Restarted);
                     capture.Clear();
                     captureStartConfirmed = true;
                     captureEligibleForPointToPointFinish = true;
@@ -871,7 +881,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
                 StartAutomaticTrackMatch(frame, false, true, "rewind-to-start");
                 DiscardUnmatchedCapture();
                 if (RecordUnmatchedTracks)
-                    unmatchedCapture = new(frame, sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), true);
+                    unmatchedCapture = new(frame, sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), true, worldId: store.DrivingWorldId);
                 return true;
             }
             ResetAutomaticMatchState();
@@ -883,7 +893,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         {
             DiscardUnmatchedCapture();
             if (RecordUnmatchedTracks)
-                unmatchedCapture = new(retained[0], sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), confirmed);
+                unmatchedCapture = new(retained[0], sessionId, PlayerIdentitySettings.Normalize(playerCodeProvider()), confirmed, worldId: store.DrivingWorldId);
         }
         foreach (var sample in retained)
         {
@@ -1359,7 +1369,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         if (capture.Count == 0 || capture[^1].DistanceSquaredTo(point) >= 4) capture.Add(point);
     }
 
-    private void CompleteTemplate(TelemetrySourceKind source, TrackLayoutKind layoutKind)
+    private bool CompleteTemplate(TelemetrySourceKind source, TrackLayoutKind layoutKind)
     {
         if (layoutKind == TrackLayoutKind.Circuit &&
             capture.Count > 1 && capture[^1].DistanceSquaredTo(capture[0]) > 0.25)
@@ -1369,18 +1379,36 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         var name = source == TelemetrySourceKind.Simulator
             ? layoutKind == TrackLayoutKind.Circuit ? "模拟环道" : "模拟定点赛道"
             : $"学习赛道 {DateTime.Now:MM-dd HH:mm}";
-        track = TrackAlgorithms.BuildTemplate(name, capture, layoutKind: layoutKind) with
+        try
         {
-            Source = TelemetryDataPartition.TrackSource(source)
-        };
-        sectors = TrackAlgorithms.CreateSectors(track);
+            var template = TrackAlgorithms.BuildTemplate(name, capture, layoutKind: layoutKind) with
+            {
+                WorldId = store.DrivingWorldId,
+                Source = TelemetryDataPartition.TrackSource(source)
+            };
+            var definitions = TrackAlgorithms.CreateSectors(template);
+            store.SaveTrack(template, definitions);
+            track = template;
+            sectors = definitions;
+        }
+        catch (Exception error) when (forceTrackLearning && error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            // Leave the telemetry consumer alive. This failed capture must not be retried
+            // against the same partial route at every subsequent crossing.
+            CancelTrackLearning();
+            manualEnrollment = new(TrackEnrollmentStep.SaveFailed);
+            LogIfInitialized($"Could not save a manually learned route: {error.Message}");
+            return false;
+        }
         sectorStartTimes = new double[sectors.Count];
         completedSectorTimes = new double?[sectors.Count];
-        store.SaveTrack(track, sectors);
         compatibleTracks.RemoveAll(candidate => candidate.Track.Id == track.Id);
         var compatibleTrack = new CompatibleTrack(track, sectors);
         compatibleTracks.Add(compatibleTrack);
         trackSpatialIndex = compatibleTrack.RouteSpatialIndex;
+        if (forceTrackLearning)
+            manualEnrollment = new(layoutKind == TrackLayoutKind.Circuit
+                ? TrackEnrollmentStep.CircuitSaved : TrackEnrollmentStep.SprintSaved);
         store.SetAppSetting(selectionSettingKey, track.Id.ToString());
         forceTrackLearning = false;
         automaticMatchLocked = true;
@@ -1393,6 +1421,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         confidentProjectionCount = 0;
         projectionIndex = 0;
         LogIfInitialized($"Learned {track.LayoutKind} route {track.Id} with {track.Points.Count} points and {sectors.Count} sectors.");
+        return true;
     }
 
     private void BeginLap(double currentLap, float lastLap, DateTimeOffset arrivalTime)
@@ -1518,6 +1547,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         sectorStartTimes = new double[sectors.Count];
         completedSectorTimes = new double?[sectors.Count];
         forceTrackLearning = false;
+        manualEnrollment = null;
         incompatibleTrackName = null;
         store.SetAppSetting(selectionSettingKey, track.Id.ToString());
         ReloadVisibleLaps();
@@ -1555,6 +1585,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         sectorStartTimes = new double[sectors.Count];
         completedSectorTimes = new double?[sectors.Count];
         forceTrackLearning = false;
+        manualEnrollment = null;
         incompatibleTrackName = null;
         automaticMatchLocked = true;
         automaticMatchRejected = false;
@@ -1642,6 +1673,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         sectorStartTimes = [];
         completedSectorTimes = [];
         forceTrackLearning = false;
+        manualEnrollment = null;
         incompatibleTrackName = null;
         lock (lapGate)
         {
@@ -1728,6 +1760,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         FinishUnmatchedCapture(false);
         recordedSessionTrackId = null;
         forceTrackLearning = true;
+        manualEnrollment = new(TrackEnrollmentStep.Prepared);
         track = null;
         trackSpatialIndex = null;
         sectors = [];
@@ -1770,6 +1803,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
 
     public void CancelTrackLearning()
     {
+        manualEnrollment = null;
         forceTrackLearning = false;
         track = null;
         trackSpatialIndex = null;
@@ -1809,7 +1843,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
     {
         var version = store.TrackMetadataVersion;
         if (trackMetadataVersion == version) return;
-        var names = store.ListTracks(expectedTrackSource).ToDictionary(item => item.Id, item => item.Name);
+        var names = store.DrivingTracks(expectedTrackSource).ToDictionary(item => item.Id, item => item.Name);
         foreach (var saved in compatibleTracks)
         {
             if (names.TryGetValue(saved.Track.Id, out var name)) saved.Rename(name);
@@ -1997,6 +2031,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
 
     private void ResetCompetitionSession()
     {
+        preRaceHistory = null;
         finishedTrackEvidence = null;
         lastCircuitCrossing = null;
         ClearBetweenRaces();
@@ -2076,7 +2111,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         if (!captureEligibleForPointToPointFinish || elapsed < 10) return false;
         if (!lastLapChanged && !constrainedPointToPointFallback) return false;
 
-        CompleteTemplate(frame.Source, layout);
+        if (!CompleteTemplate(frame.Source, layout)) return false;
         lapArmed = false;
         return true;
     }
@@ -2201,6 +2236,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
         ResetAutomaticMatchState();
         ClearRecentCompetition();
         lifecycle.BeginCompetition(raw, track is null);
+        if (!forceTrackLearning) manualEnrollment = null;
         BeginCompetitionEvidence(frame);
         captureArmed = false;
         captureStartConfirmed = false;
@@ -2440,6 +2476,7 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
     {
         lock (lapGate)
         {
+            RememberSummaryReference(lap);
             visibleLaps.RemoveAll(candidate => candidate.Id == lap.Id);
             visibleLaps.Add(LapSummary.FromRecord(lap));
             visibleLapDetails[lap.Id] = lap;
@@ -2467,13 +2504,13 @@ public sealed partial class LapAnalysisModule : LazyForzaModuleBase, IHudContrib
     private void QueuePersistence(LapPersistenceCommand command) => persistence.Enqueue(command);
 
     private bool IsCompatible(TrackTemplate candidate, IReadOnlyList<SectorDefinition> candidateSectors) =>
-        (expectedTrackSource is null || candidate.Source == expectedTrackSource) &&
+        candidate.WorldId == store.DrivingWorldId && (expectedTrackSource is null || candidate.Source == expectedTrackSource) &&
         !candidate.IsRecordOnly &&
         candidate.TimingKind == TrackTimingKind.GameEvent &&
         HasCompatibleSectors(candidateSectors);
 
     private bool IsAnalysisCompatible(TrackTemplate candidate, IReadOnlyList<SectorDefinition> candidateSectors) =>
-        (expectedTrackSource is null || candidate.Source == expectedTrackSource) &&
+        candidate.WorldId == store.DrivingWorldId && (expectedTrackSource is null || candidate.Source == expectedTrackSource) &&
         HasCompatibleSectors(candidateSectors);
 
     private static bool HasCompatibleSectors(IReadOnlyList<SectorDefinition> candidateSectors) =>

@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
+using LazyForza.Domain;
 using LazyForza.Storage;
 using LazyForza.Update;
 
@@ -13,63 +14,79 @@ internal sealed class OfficialTrackCatalogUpdateManager : IDisposable
     private const string CatalogFile = "PlaygroundOfficialTracks.json.gz";
     private readonly LazyForzaStore store;
     private readonly OfficialTrackCatalogClient client;
-    private readonly string cachePath;
+    private readonly string cacheDirectory;
+    private readonly Dictionary<string, PlaygroundCatalogImportResult> activeCatalogs = [];
+    private readonly Dictionary<string, OfficialTrackCatalogManifest> staged = [];
+
+    private string CacheFile(string id) => Path.Combine(cacheDirectory, TrackWorld.Key("official-tracks", id) + ".zip");
 
     internal OfficialTrackCatalogUpdateManager(LazyForzaStore store, DataDirectoryService directories, OfficialTrackCatalogClient? client = null)
     {
         this.store = store;
         this.client = client ?? new();
-        cachePath = Path.Combine(directories.Root, "Cache", "official-tracks.zip");
+        cacheDirectory = Path.Combine(directories.Root, "Cache");
     }
 
-    internal PlaygroundCatalogImportResult? Active { get; private set; }
-    internal OfficialTrackCatalogManifest? Pending { get; private set; }
+    internal PlaygroundCatalogImportResult? Active => activeCatalogs.GetValueOrDefault(TrackWorld.Japan);
+    internal OfficialTrackCatalogManifest? Pending => staged.Values.FirstOrDefault();
+    internal IReadOnlyDictionary<string, PlaygroundCatalogImportResult> Installed => activeCatalogs;
+    internal IReadOnlyCollection<OfficialTrackCatalogManifest> Staged => staged.Values;
 
     internal PlaygroundCatalogImportResult ApplyAtStartup(out Exception? error)
     {
         error = null;
-        Pending = null;
-        var active = PlaygroundOfficialTrackCatalog.EnsureImported(store);
-        Active = active;
-        if (!File.Exists(cachePath)) return active;
-
-        try
+        staged.Clear();
+        activeCatalogs.Clear();
+        activeCatalogs[TrackWorld.Japan] = PlaygroundOfficialTrackCatalog.EnsureImported(store);
+        foreach (var id in store.Worlds.EnabledWorlds())
         {
-            using var zip = ZipFile.OpenRead(cachePath);
-            var manifest = OfficialTrackCatalogManifest.Read(ReadEntry(zip, ManifestFile, 16 * 1024));
-            if (IsNewer(manifest.Version, active.Version))
+            if (id != TrackWorld.Japan && PlaygroundOfficialTrackCatalog.Installed(store, id) is { } installed)
+                activeCatalogs[id] = installed;
+            try { ApplyCache(id); }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or UnauthorizedAccessException or InvalidOperationException)
             {
-                var document = ReadCatalog(manifest, ReadEntry(zip, CatalogFile, manifest.Bytes));
-                active = PlaygroundOfficialTrackCatalog.InstallUpdate(store, document);
-                Active = active;
+                error ??= exception;
             }
         }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            error = exception;
-        }
-        return active;
+        return activeCatalogs[TrackWorld.Japan];
     }
 
-    internal async Task<OfficialTrackCatalogManifest?> CheckAsync(CancellationToken token)
+    private void ApplyCache(string worldId)
     {
-        var manifest = await client.CheckAsync(token).ConfigureAwait(false);
-        return manifest is not null && IsNewer(manifest.Version, Active?.Version) && IsNewer(manifest.Version, Pending?.Version)
-            ? manifest : null;
+        var cachePath = CacheFile(worldId);
+        if (!File.Exists(cachePath)) return;
+        using var zip = ZipFile.OpenRead(cachePath);
+        var manifest = OfficialTrackCatalogManifest.Read(ReadEntry(zip, ManifestFile, 16 * 1024));
+        if (manifest.WorldId != worldId) throw new InvalidDataException("Wrong cache for track world.");
+        if (!IsNewer(manifest.Version, activeCatalogs.GetValueOrDefault(worldId)?.Version)) return;
+        var document = ReadCatalog(manifest, ReadEntry(zip, CatalogFile, manifest.Bytes));
+        activeCatalogs[worldId] = PlaygroundOfficialTrackCatalog.InstallUpdate(store, document);
     }
 
-    internal bool IsIgnored(OfficialTrackCatalogManifest manifest) => store.GetAppSetting(IgnoredVersionSetting) == manifest.Version;
-    internal void Ignore(OfficialTrackCatalogManifest manifest) => store.SetAppSetting(IgnoredVersionSetting, manifest.Version);
+    private bool CanStage(OfficialTrackCatalogManifest offer) => store.Worlds.IsEnabled(offer.WorldId) &&
+        IsNewer(offer.Version, activeCatalogs.GetValueOrDefault(offer.WorldId)?.Version) &&
+        IsNewer(offer.Version, staged.GetValueOrDefault(offer.WorldId)?.Version);
+
+    internal async Task<OfficialTrackCatalogManifest?> CheckAsync(CancellationToken token, string worldId = TrackWorld.Japan)
+    {
+        if (!store.Worlds.IsEnabled(worldId)) return null;
+        var manifest = await client.CheckAsync(token, worldId).ConfigureAwait(false);
+        return manifest is not null && CanStage(manifest) ? manifest : null;
+    }
+
+    internal bool IsIgnored(OfficialTrackCatalogManifest manifest) => store.GetAppSetting(TrackWorld.Key(IgnoredVersionSetting, manifest.WorldId)) == manifest.Version;
+    internal void Ignore(OfficialTrackCatalogManifest manifest) => store.SetAppSetting(TrackWorld.Key(IgnoredVersionSetting, manifest.WorldId), manifest.Version);
 
     internal async Task StageAsync(OfficialTrackCatalogManifest manifest, CancellationToken token)
     {
-        if (IsIgnored(manifest) || !IsNewer(manifest.Version, Active?.Version) || !IsNewer(manifest.Version, Pending?.Version))
+        if (IsIgnored(manifest) || !CanStage(manifest))
             throw new InvalidOperationException("This track catalog revision is already installed, staged or ignored.");
         var bytes = await client.DownloadAsync(manifest, token).ConfigureAwait(false);
         var document = ReadCatalog(manifest, bytes);
         token.ThrowIfCancellationRequested();
         store.ValidatePlaygroundUpdate(document);
-        Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+        var cachePath = CacheFile(manifest.WorldId);
+        Directory.CreateDirectory(cacheDirectory);
         var temporary = cachePath + "." + Guid.NewGuid().ToString("N") + ".partial";
         try
         {
@@ -82,7 +99,7 @@ internal sealed class OfficialTrackCatalogUpdateManager : IDisposable
             }
             token.ThrowIfCancellationRequested();
             File.Move(temporary, cachePath, overwrite: true);
-            Pending = manifest;
+            staged[manifest.WorldId] = manifest;
         }
         finally
         {
@@ -95,7 +112,7 @@ internal sealed class OfficialTrackCatalogUpdateManager : IDisposable
         manifest.Verify(bytes);
         using var stream = new MemoryStream(bytes, writable: false);
         var document = PlaygroundOfficialTrackCatalog.ReadUpdate(stream);
-        if (document.Version != manifest.Version || document.Tracks.Count != manifest.TrackCount)
+        if (document.WorldId != manifest.WorldId || document.Version != manifest.Version || document.Tracks.Count != manifest.TrackCount)
             throw new InvalidDataException("Official track catalog does not match the announced revision or track count.");
         return document;
     }

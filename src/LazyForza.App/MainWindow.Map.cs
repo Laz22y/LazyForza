@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     {
         mapWorkspace = new(store, directories, footprints, telemetry, id =>
         {
-            var track = store.ListTracks().FirstOrDefault(t => t.Id == id);
+            var track = store.DrivingTracks().FirstOrDefault(t => t.Id == id);
             var module = moduleManager.Modules.OfType<LazyForza.Modules.LapAnalysis.LapAnalysisModule>().FirstOrDefault();
             if (track is not null && module is not null) OpenTrackAnalysis(track, module);
         }, showSummary: showMapSummary);

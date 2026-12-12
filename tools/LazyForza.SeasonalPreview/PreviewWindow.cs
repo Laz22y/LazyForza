@@ -41,7 +41,7 @@ public sealed class PreviewWindow : Window
         var x = 1434;
         foreach (var b in new[] { minimize, maximize, close }) { Flat(b); b.Background = Brushes.Transparent; b.BorderThickness = new(0); b.FontSize = 23; At(DesignRoot, b, x, 0, 50, 50); x += 50; }
         Sidebar();
-        At(DesignRoot, Page, 261, 75, 1323, 917);
+        At(DesignRoot, Page.CreateViewport(), 261, 75, 1323, 917);
     }
     private void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void Sidebar()

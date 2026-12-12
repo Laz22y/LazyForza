@@ -24,6 +24,7 @@ public sealed class WhatsNewTests
     [DataRow("1.6.1", true)]
     [DataRow(WhatsNewCatalog.LocalUpgradeDemoVersion, true)]
     [DataRow("1.6.2", true)]
+    [DataRow("1.6.3", true)]
     public void FreshInstallOnlyOffersTheExactInstalledVersionAndDoesNotPopUp(string version, bool hasCurrentPage)
     {
         var current = UpdateSemanticVersion.Parse(version);
@@ -32,7 +33,7 @@ public sealed class WhatsNewTests
         Assert.IsFalse(fresh.IsPending(current));
         var restarted = WhatsNewStartupState.Restore(fresh.HighestVersion, fresh.PendingVersion, "[]", fresh.HistoryStartVersion);
         Assert.AreEqual(restarted, restarted.Observe(current, existingInstallation: true));
-        var pages = restarted.Pages(current, false);
+        var pages = restarted.Pages(current, new());
         Assert.HasCount(hasCurrentPage ? 1 : 0, pages);
         if (hasCurrentPage) Assert.AreEqual(current.Value, pages[0].Version.Value);
     }
@@ -54,8 +55,9 @@ public sealed class WhatsNewTests
         var currentHighlightsVersion = targetVersion == WhatsNewCatalog.LocalUpgradeDemoVersion ? targetVersion : "1.6.1";
         string[] history = [currentHighlightsVersion, "1.6.0", "1.5.5", "1.5.4", "1.5.3", "1.5.1"];
         if (target.CompareTo(Current) >= 0) history = [Current.Value, .. history];
+        if (target.CompareTo(UpdateSemanticVersion.Parse("1.6.3")) >= 0) history = ["1.6.3", .. history];
         CollectionAssert.AreEqual(history,
-            upgraded.Pages(target, false, unseenOnly: true).Select(page => page.Version.Value).ToArray());
+            upgraded.Pages(target, new(), unseenOnly: true).Select(page => page.Version.Value).ToArray());
     }
 
     [TestMethod]
@@ -64,16 +66,16 @@ public sealed class WhatsNewTests
         var freshOld = WhatsNewStartupState.Restore(null, null, null).Observe(Previous, existingInstallation: false);
         var previewUpgrade = freshOld.Observe(Preview, existingInstallation: true);
         CollectionAssert.AreEqual(new[] { Preview.Value, Previous.Value },
-            previewUpgrade.Pages(Preview, false, unseenOnly: true).Select(page => page.Version.Value).ToArray());
+            previewUpgrade.Pages(Preview, new(), unseenOnly: true).Select(page => page.Version.Value).ToArray());
 
         var freshRelease = WhatsNewStartupState.Restore(null, null, null).Observe(Release, existingInstallation: false);
-        var shown = freshRelease.Pages(Release, false).Single().Highlights.Select(card => card.Id).ToHashSet();
+        var shown = freshRelease.Pages(Release, new()).Single().Highlights.Select(card => card.Id).ToHashSet();
         var acknowledged = freshRelease.RecordShown(Release, shown);
         var newer = Current;
         var upgraded = acknowledged.Observe(newer, existingInstallation: true);
         Assert.IsTrue(upgraded.IsPending(newer));
-        Assert.AreEqual(newer.Value, upgraded.Pages(newer, false, unseenOnly: true).Single().Version.Value);
-        CollectionAssert.AreEqual(new[] { newer.Value, Release.Value }, upgraded.Pages(newer, false).Select(page => page.Version.Value).ToArray());
+        Assert.AreEqual(newer.Value, upgraded.Pages(newer, new(), unseenOnly: true).Single().Version.Value);
+        CollectionAssert.AreEqual(new[] { newer.Value, Release.Value }, upgraded.Pages(newer, new()).Select(page => page.Version.Value).ToArray());
     }
 
     [TestMethod]
@@ -87,10 +89,10 @@ public sealed class WhatsNewTests
         Assert.IsFalse(downgrade.IsPending(Preview));
         Assert.AreEqual(pending, downgrade);
         Assert.AreEqual(pending, pending.RecordShown(Release, new HashSet<string>()));
-        var firstPage = WhatsNewCatalog.PagesThrough(Release, false)[0];
+        var firstPage = WhatsNewCatalog.PagesThrough(Release, new())[0];
         var acknowledged = downgrade.RecordShown(Release, firstPage.Highlights.Select(card => card.Id).ToHashSet());
         Assert.IsFalse(acknowledged.Observe(Release, existingInstallation: true).IsPending(Release));
-        var remaining = acknowledged.Pages(upgrade, false, unseenOnly: true);
+        var remaining = acknowledged.Pages(upgrade, new(), unseenOnly: true);
         Assert.AreEqual(Current.Value, remaining[0].Version.Value);
         Assert.AreEqual("1.6.0", remaining[1].Version.Value);
         Assert.IsTrue(acknowledged.Observe(upgrade, existingInstallation: true).IsPending(upgrade));
@@ -99,15 +101,15 @@ public sealed class WhatsNewTests
     [TestMethod]
     public void CatalogOrdersEligibleVersionsAndDoesNotRepeatPreviewFeatures()
     {
-        var stable = WhatsNewCatalog.PagesThrough(Release, false);
+        var stable = WhatsNewCatalog.PagesThrough(Release, new());
         CollectionAssert.AreEqual(new[] { "1.6.1", "1.6.0", "1.5.5", "1.5.4", "1.5.3", "1.5.1" },
             stable.Select(page => page.Version.Value).ToArray());
-        var preview = WhatsNewCatalog.PagesThrough(Preview, false);
+        var preview = WhatsNewCatalog.PagesThrough(Preview, new());
         Assert.AreEqual(Preview.Value, preview[0].Version.Value);
         var shownInPreview = preview.SelectMany(page => page.Highlights).Select(highlight => highlight.Id).ToHashSet();
-        Assert.HasCount(0, WhatsNewCatalog.PagesThrough(Release, false, shownInPreview));
+        Assert.HasCount(0, WhatsNewCatalog.PagesThrough(Release, new(), shownInPreview));
         shownInPreview.Remove("formula");
-        var remaining = WhatsNewCatalog.PagesThrough(Release, false, shownInPreview).Single();
+        var remaining = WhatsNewCatalog.PagesThrough(Release, new(), shownInPreview).Single();
         Assert.AreEqual(Release.Value, remaining.Version.Value);
         Assert.AreEqual("formula", remaining.Highlights.Single().Id);
 
@@ -116,11 +118,57 @@ public sealed class WhatsNewTests
             .RecordShown(Release, stable.SelectMany(page => page.Highlights).Select(card => card.Id).ToHashSet());
         var upgraded = acknowledged.Observe(newer, existingInstallation: true);
         Assert.IsTrue(upgraded.IsPending(newer));
-        var page = upgraded.Pages(newer, false, unseenOnly: true).Single();
+        var page = upgraded.Pages(newer, new(), unseenOnly: true).Single();
         Assert.AreEqual(string.Empty, page.ReleaseName);
         CollectionAssert.AreEqual(new[] { WhatsNewAction.OpenSeasonal, WhatsNewAction.OpenOfficialTrackCatalog },
             page.Highlights.Select(card => card.Action).ToArray());
     }
+
+    [TestMethod]
+    [DataRow("zh-Hans", false, true, "赛后摘要", "预览录入提示")]
+    [DataRow("en", false, true, "Race summary", "Preview tips")]
+    [DataRow("en", true, false, "Race summary", "Set up recording tips")]
+    public void UpgradeFrom162OffersNotificationActionsAndPlaylist(string language, bool summary, bool enrollment,
+        string title, string action) => WpfTestHost.Run(() =>
+    {
+        var previous = AppLocalization.CurrentLanguage;
+        try
+        {
+            AppLocalization.UseLanguage(language);
+            var installed = WhatsNewStartupState.Restore(null, null, null).Observe(Current, existingInstallation: false);
+            installed = installed.RecordShown(Current, installed.Pages(Current, new()).SelectMany(p => p.Highlights).Select(h => h.Id).ToHashSet());
+            var next = UpdateSemanticVersion.Parse("1.6.3");
+            var upgraded = installed.Observe(next, existingInstallation: true);
+            var page = upgraded.Pages(next, new(ShowRaceSummary: summary, ShowTrackEnrollment: enrollment), unseenOnly: true).Single();
+            Assert.AreEqual(next.Value, page.Version.Value);
+            Assert.AreEqual("", page.ReleaseName);
+            Assert.AreEqual(title, page.Highlights[0].Title);
+            Assert.AreEqual(action, page.Highlights[1].ActionLabel);
+            CollectionAssert.AreEqual(new[] {
+                summary ? WhatsNewAction.PreviewRaceSummary : WhatsNewAction.ConfigureRaceSummary,
+                enrollment ? WhatsNewAction.PreviewEnrollment : WhatsNewAction.ConfigureEnrollment,
+                WhatsNewAction.OpenSeasonal
+            }, page.Highlights.Select(item => item.Action).ToArray());
+            var window = ShowWindow([page], summary ? 520 : 960);
+            try
+            {
+                Assert.AreEqual(next.Value, VersionHeading(window).Text);
+                var viewport = Descendants<ScrollViewer>(window).First();
+                Assert.AreEqual(0, viewport.ScrollableWidth, .5);
+                var buttons = Descendants<Button>(viewport).ToArray();
+                CollectionAssert.AreEqual(page.Highlights.Select(h => h.ActionLabel).ToArray(),
+                    buttons.Select(AutomationProperties.GetName).ToArray());
+                Capture(window, $"whats-new-163-{language}-{summary}.png");
+                var selected = summary ? 0 : 1;
+                Click(buttons[selected]);
+                Assert.AreEqual(page.Highlights[selected].Action, window.SelectedAction);
+            }
+            finally { window.Owner?.Close(); }
+            var seen = upgraded.RecordShown(next, page.Highlights.Select(item => item.Id).ToHashSet());
+            Assert.HasCount(0, seen.Pages(next, new(), unseenOnly: true));
+        }
+        finally { AppLocalization.UseLanguage(previous); }
+    });
 
     [TestMethod]
     public void OriginalStartupSettingsPreserveAcknowledgedCardsAndDoNotConsumePendingOnes()
@@ -142,7 +190,7 @@ public sealed class WhatsNewTests
         string formulaLabel, int actionIndex) => WpfTestHost.Run(() =>
     {
         AppLocalization.UseLanguage(language);
-        var page = WhatsNewCatalog.PagesThrough(Preview, enabled)[0];
+        var page = WhatsNewCatalog.PagesThrough(Preview, new(Enabled: enabled))[0];
         var cards = page.Highlights;
         Assert.HasCount(3, cards);
         Assert.AreEqual("seasonal-finish.png", cards[0].Screenshot!.FileName);
@@ -201,7 +249,7 @@ public sealed class WhatsNewTests
     public void PagerHidesEndArrowsAndOnlyRecordsVisitedPages(string language, int width) => WpfTestHost.Run(() =>
     {
         AppLocalization.UseLanguage(language);
-        var pages = WhatsNewCatalog.PagesThrough(Release, false);
+        var pages = WhatsNewCatalog.PagesThrough(Release, new());
         var window = ShowWindow(pages, width);
         var next = ButtonById(window, "next");
         var previous = ButtonById(window, "previous");
@@ -260,7 +308,7 @@ public sealed class WhatsNewTests
     public void ClickingPageDotsJumpsDirectlyAndKeepsSkippedPagesUnseen() => WpfTestHost.Run(() =>
     {
         AppLocalization.UseLanguage("en");
-        var pages = WhatsNewCatalog.PagesThrough(Release, false);
+        var pages = WhatsNewCatalog.PagesThrough(Release, new());
         var window = ShowWindow(pages, 520);
         var dots = Indicators(window).Children.Cast<Button>().ToArray();
         var last = dots[^1];
@@ -289,7 +337,7 @@ public sealed class WhatsNewTests
     public void SparsePagesUseMoreRoomForPreviewsAndAFocusedSinglePageFits(int width) => WpfTestHost.Run(() =>
     {
         AppLocalization.UseLanguage("zh-Hans");
-        var pages = WhatsNewCatalog.PagesThrough(Release, false);
+        var pages = WhatsNewCatalog.PagesThrough(Release, new());
         var pair = pages[1];
         var window = ShowWindow([pages[0], pair], width);
         var footer = Indicators(window);

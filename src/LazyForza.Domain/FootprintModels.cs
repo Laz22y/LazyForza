@@ -8,6 +8,6 @@ public sealed record FootprintSummary(Guid Id, string MapId, DateTimeOffset Star
     string RelativePath, int FormatVersion = 1, int AlgorithmVersion = 1,
     TelemetrySourceKind Source = TelemetrySourceKind.Live,
     DateTimeOffset? FileModifiedAtUtc = null,
-    int NumCylinders = 0, uint CarGroup = 0, string CoordinateRevision = "fh6-japan-20261110");
+    int NumCylinders = 0, uint CarGroup = 0, string CoordinateRevision = TrackWorld.JapanCoordinateRevision);
 
 public sealed record FootprintChunk(FootprintSummary Summary, IReadOnlyList<FootprintPoint> Points);

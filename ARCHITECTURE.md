@@ -51,7 +51,11 @@ EstateRaceModule <-> LazyForza.RaceServer protocol v2
 
 主程序由 `MapWorkspace` 装配足迹、总结和赛道页。`LazyForza.Maps` 提供坐标、区域、轨迹和地图包模型；`LazyForza.Maps.Wpf` 提供显示与交互。独立 MapVerify 复用这两层，地图采集与资源制作位于工具层。主程序地图页不提供地图 HUD。
 
-主程序的官方赛道库以独立清单和压缩快照发布。应用启动时通过 `OfficialTrackCatalogClient` 检查清单，用户确认后校验并缓存快照。重启时在构造圈速模块前导入可用的新修订，将赛道、英文名称和已应用版本写入同一个 SQLite 事务。同 ID 的已录入路线须保持原几何和分段，已安装目录在断网时可用。发布流程见[官方赛事目录](docs/PLAYGROUND_OFFICIAL_TRACK_CATALOG.md)。
+Schema 18 为 `TrackTemplates` 增加 `WorldId`。现有记录与旧格式文件默认为 `fh6-japan`。日本、`fh6-dlc1`、`fh6-dlc2` 共用赛道表及全局唯一的赛道 ID，每个 ID 只能属于一个世界。归属来自本地配置与目录，FH6 遥测不提供该字段。迁移保留历史赛道修订、分段和圈速。升级前的客户端无法直接打开 Schema 18 数据库。
+
+`WorldSettings` 在存储打开时读取，默认仅启用日本。`LazyForzaStore.SetWorldsForNextStartup` 只允许选择已启用的驾驶世界，配置变更在下次启动生效。普通与地产录入、未收录路线恢复和归并、实时匹配及季节赛结算使用驾驶世界。地图图层按底图 ID 投影，足迹按驾驶世界保存，统计与日历按指定世界读取。浏览地图不会修改驾驶世界。目前主程序的底图和区域资源仅提供日本，未开放 DLC 选择或自动判断地图。
+
+主程序的官方赛道库按世界以独立清单和压缩快照发布。应用启动时通过 `OfficialTrackCatalogClient` 检查清单，已启用世界共用一次更新询问，分别校验和缓存快照。重启时在构造圈速模块前导入可用的新修订，将赛道、英文名称和已应用版本写入同一个 SQLite 事务。同 ID 的已录入路线须保持原几何和分段，已安装目录在断网时可用。发布流程见[官方赛事目录](docs/PLAYGROUND_OFFICIAL_TRACK_CATALOG.md)。
 
 ### 资源与显示
 

@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Threading;
+using LazyForza.Domain;
+using LazyForza.Modules.LapAnalysis;
 using LazyForza.Seasonal;
 using LazyForza.Overlay;
 
@@ -54,11 +56,9 @@ internal sealed partial class MainWindow
             {
                 page.Select(7, 3);
                 await Task.Delay(450);
-                var routes = RoutePreviewButton.Descendants(page).OfType<RoutePreviewButton>().Skip(1).First();
-                routes.Open();
-                await Task.Delay(330);
-                CaptureVisual(routes.PopupContent, Path.Combine(directory, "seasonal-zh-Hans-championship-routes.png"));
-                routes.Close(immediate: true);
+                var card = Visuals.Descendants(page).OfType<PreviewCard>().Where(item => item.Name == "SeasonalRaceCard")
+                    .ElementAt(1);
+                CaptureVisual(card, Path.Combine(directory, "seasonal-zh-Hans-championship-routes.png"));
             }
             if (viewport.ScrollableHeight > 0)
             {
@@ -113,9 +113,9 @@ internal sealed partial class MainWindow
         finally { gallery.Close(); }
         page.Select(sampleSeries.Number, 3);
         await Task.Delay(450);
-        var undoMode = RoutePreviewButton.Descendants(page).OfType<Button>().First(button => button.Content as string == "选择撤销已完成项");
+        var undoMode = Visuals.Descendants(page).OfType<Button>().First(button => button.Content as string == "选择撤销已完成项");
         undoMode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        var mark = RoutePreviewButton.Descendants(page).OfType<Button>().First(button =>
+        var mark = Visuals.Descendants(page).OfType<Button>().First(button =>
             AutomationProperties.GetName(button).EndsWith(" 撤销", StringComparison.Ordinal));
         mark.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Task.Delay(300);
@@ -125,5 +125,42 @@ internal sealed partial class MainWindow
         CaptureVisual(this, Path.Combine(directory, "seasonal-completion-undo-narrow.png"));
         OverlayCoordinator.CaptureSeasonalFinishPng(Path.Combine(directory, "seasonal-finish-flow.png"));
         OverlayCoordinator.CaptureSeasonalFinishPng(Path.Combine(directory, "seasonal-finish-saved.png"), saved: true);
+        OverlayCoordinator.CaptureRaceSummaryPng(Path.Combine(directory, "race-summary.png"));
+        OverlayCoordinator.CaptureRaceSummaryPng(Path.Combine(directory, "race-summary-playlist.png"), combined: true);
+        OverlayCoordinator.CaptureRaceSummaryPng(Path.Combine(directory, "race-summary-circuit.png"),
+            new("毛豆环道赛", TrackLayoutKind.Circuit, 3, 33.970, 33.970, 3, 700, LapDeltaComparison.ClassBest,
+                null, 33.280, [35.403, 34.092, 33.970], new(3, 4, .444, false)));
+        OverlayCoordinator.CaptureRaceSummaryPng(Path.Combine(directory, "race-summary-sprint.png"),
+            new("海岸线冲刺赛", TrackLayoutKind.PointToPoint, 1, 125.045, 125.045, 4, 800, LapDeltaComparison.CarBest,
+                124.894, null, [125.045], new(11, 16, .321, true)));
+        AppLocalization.UseLanguage("en");
+        try
+        {
+            OverlayCoordinator.CaptureRaceSummaryPng(Path.Combine(directory, "race-summary-en.png"));
+            OverlayCoordinator.CaptureRaceSummaryPng(Path.Combine(directory, "race-summary-long-en.png"),
+                new("Horizon Festival Speed Circuit Special Edition", TrackLayoutKind.Circuit, 13, 633.970, 632.970,
+                    4, 800, LapDeltaComparison.PerformanceIndexBest, 631.5, 632.28,
+                    [632.970, 635.403, 633.970], new(14, 16, .444, false)));
+        }
+        finally { AppLocalization.UseLanguage("zh-Hans"); }
+        foreach (var language in new[] { "en", "zh-Hans" })
+        {
+            AppLocalization.UseLanguage(language);
+            PopulateNavigation();
+            selectedSettingsCategory = SettingsCategory.Hud;
+            hudSettingsToReveal = WhatsNewAction.ConfigureSeasonalFinish;
+            NavigateToPage(8);
+            await Dispatcher.InvokeAsync(() => UpdateLayout(), DispatcherPriority.ApplicationIdle);
+            var settings = Visuals.Descendants(this).OfType<Expander>().Single(expander =>
+                expander.Content is StackPanel panel && panel.Children.OfType<CheckBox>()
+                    .Any(box => AutomationProperties.GetAutomationId(box) == "hud-track-enrollment"));
+            settings.BringIntoView();
+            await Task.Delay(450);
+            CaptureVisual(this, Path.Combine(directory, $"notifications-{language}.png"));
+            foreach (var step in new[] { TrackEnrollmentStep.FirstTrace, TrackEnrollmentStep.Validation,
+                         TrackEnrollmentStep.PitExit, TrackEnrollmentStep.Incomplete, TrackEnrollmentStep.SprintSaved })
+                OverlayCoordinator.CaptureEnrollmentPng(Path.Combine(directory, $"recording-{language}-{step}.png"),
+                    EnrollmentNoticeText.Create(new(step, Total: 12)));
+        }
     }
 }

@@ -82,18 +82,48 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             window?.ApplyLayout(layout);
-            if (layout.SeasonalFinishHud?.Enabled != true) seasonalFinish?.Close();
+            if (seasonalFinish is { } popup && (popup.IsEnrollment ? layout.SeasonalFinishHud?.ShowTrackEnrollment != true :
+                popup.IsPassive ? layout.SeasonalFinishHud?.ShowRaceSummary != true : layout.SeasonalFinishHud?.Enabled != true))
+                popup.Close();
         });
     }
 
     public bool ShowSeasonalFinish(SeasonalFinishPrompt prompt, ForzaHorizonWindowInfo target,
         Func<bool, bool> reply, bool preview = false, DateTimeOffset? expiresAt = null)
     {
-        if (disposed || editingLayout || seasonalFinish is not null) return false;
+        if (disposed || editingLayout || seasonalFinish is { IsPassive: false }) return false;
         var settings = SeasonalFinishHudSettings.Normalize(layout.SeasonalFinishHud);
         if (!preview && !settings.Enabled) return false;
-        var popup = new SeasonalFinishWindow(prompt, settings, target, layout.ReduceMotion, reply, expiresAt);
-        popup.Closed += (_, _) => seasonalFinish = null;
+        seasonalFinish?.Close();
+        return Present(new SeasonalFinishWindow(prompt with { ShowTimes = settings.ShowRaceSummary },
+            settings, target, layout.ReduceMotion, reply, expiresAt));
+    }
+
+    public bool ShowRaceSummary(RaceTimingSummary summary, ForzaHorizonWindowInfo target,
+        Func<bool>? canShow = null, bool preview = false)
+    {
+        if (disposed || editingLayout || seasonalFinish is { IsEnrollment: false }) return false;
+        var settings = SeasonalFinishHudSettings.Normalize(layout.SeasonalFinishHud);
+        if (!preview && !settings.ShowRaceSummary) return false;
+        seasonalFinish?.Close();
+        return Present(new SeasonalFinishWindow(null, settings, target, layout.ReduceMotion,
+            null, null, summary, canShow));
+    }
+
+    public bool ShowEnrollment(EnrollmentPrompt prompt, ForzaHorizonWindowInfo target,
+        Func<bool>? canShow = null, bool preview = false)
+    {
+        if (disposed || editingLayout || seasonalFinish is { IsEnrollment: false }) return false;
+        var settings = SeasonalFinishHudSettings.Normalize(layout.SeasonalFinishHud);
+        if (!preview && !settings.ShowTrackEnrollment) return false;
+        seasonalFinish?.Close();
+        return Present(new SeasonalFinishWindow(null, settings, target, layout.ReduceMotion, null, null,
+            canShow: canShow, enrollment: prompt));
+    }
+
+    private bool Present(SeasonalFinishWindow popup)
+    {
+        popup.Closed += (_, _) => { if (ReferenceEquals(seasonalFinish, popup)) seasonalFinish = null; };
         seasonalFinish = popup;
         if (popup.TryPresent()) return true;
         popup.Close();
@@ -175,14 +205,44 @@ public sealed class OverlayCoordinator : IHudHost, IDisposable
         });
     }
 
-    public static void CaptureSeasonalFinishPng(string path, bool saved = false)
+    public static SeasonalFinishPrompt ChampionshipPreview()
     {
-        var surface = SeasonalFinishSurface.Preview();
+        var english = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en";
+        return new(english ? "Sports Day" : "运动会",
+            english ? "Seasonal championship · Road" : "季节锦标赛 · 公路", "公路",
+            [
+                new(english ? "Coastline Sprint" : "海岸线冲刺赛", new(true, 134.386, false)),
+                new(english ? "Yukimi Circuit" : "雪见环道赛", new(false, 68.521, true)),
+                new(english ? "Festival Sprint" : "嘉年华冲刺赛", new(true, 151.094, false))
+            ], 5);
+    }
+
+    public static void CaptureSeasonalFinishPng(string path, bool saved = false, SeasonalFinishPrompt? sample = null)
+    {
+        var surface = SeasonalFinishSurface.PreviewChampionship(sample ?? ChampionshipPreview());
         if (saved)
         {
             surface.State = SeasonalFinishState.Saved;
             surface.Elapsed = .46;
         }
+        CapturePostRacePng(path, surface);
+    }
+
+    public static RaceTimingSummary RaceSummaryPreview() => new(
+        OverlayTextLocalization.Text("雪见环道赛"), TrackLayoutKind.Circuit, 3, 64.183, 63.272,
+        4, 800, LapDeltaComparison.ClassBest, 63.700, 62.783, [65.410, 63.272, 64.183], new(2, 6, .314, false));
+
+    public static void CaptureRaceSummaryPng(string path, RaceTimingSummary? summary = null, bool combined = false)
+    {
+        var surface = SeasonalFinishSurface.Preview(summary ?? RaceSummaryPreview(), combined);
+        CapturePostRacePng(path, surface);
+    }
+
+    public static void CaptureEnrollmentPng(string path, EnrollmentPrompt prompt) =>
+        CapturePostRacePng(path, SeasonalFinishSurface.EnrollmentPreview(prompt));
+
+    private static void CapturePostRacePng(string path, SeasonalFinishSurface surface)
+    {
         surface.Measure(new Size(surface.Width, surface.Height));
         surface.Arrange(new Rect(0, 0, surface.Width, surface.Height));
         var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(

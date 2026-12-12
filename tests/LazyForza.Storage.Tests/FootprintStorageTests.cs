@@ -13,13 +13,19 @@ public sealed class FootprintStorageTests
             $"2026-11-10/{id:N}.lfzfoot"), [new(0, new(1234.1234f, 800.56f, -9000.123f), 10), new(1000, new(1244.1234f, 800.56f, -9000.123f), 10)]);
     }
     [TestMethod]
-    public void CompressedFilesPreserveFloatPrecisionAndDetectCorruption()
+    [DataRow(TrackWorld.Japan)]
+    [DataRow(TrackWorld.Dlc1)]
+    [DataRow(TrackWorld.Dlc2)]
+    public void CompressedFilesPreserveFloatPrecisionAndDetectCorruption(string worldId)
     {
         var root = Path.Combine(Path.GetTempPath(), "lfz-foot-test-" + Guid.NewGuid());
         try
         {
-            var chunk = Chunk(); FootprintFile.Write(root, chunk);
+            var chunk = Chunk();
+            chunk = chunk with { Summary = chunk.Summary with { MapId = worldId } };
+            FootprintFile.Write(root, chunk);
             var path = FootprintFile.ResolvePath(root, chunk.Summary.RelativePath); var loaded = FootprintFile.Read(path);
+            Assert.AreEqual(worldId, loaded.Summary.MapId);
             Assert.AreEqual(chunk.Summary, loaded.Summary); CollectionAssert.AreEqual(chunk.Points.ToArray(), loaded.Points.ToArray());
             var bytes = File.ReadAllBytes(path); bytes[^5] ^= 1; File.WriteAllBytes(path, bytes);
             Assert.ThrowsExactly<InvalidDataException>(() => FootprintFile.Read(path));
@@ -65,7 +71,7 @@ public sealed class FootprintStorageTests
         {
             using (var initial = new LazyForzaStore(path)) initial.SetAppSetting("user-data", "preserved");
             using (var database = new WinSqliteDatabase(path)) database.Execute("DROP TABLE Footprints; UPDATE SchemaVersion SET Version=16;");
-            using var store = new LazyForzaStore(path); Assert.AreEqual(17, store.SchemaVersion);
+            using var store = new LazyForzaStore(path); Assert.AreEqual(LazyForzaStore.CurrentSchemaVersion, store.SchemaVersion);
             Assert.AreEqual("preserved", store.GetAppSetting("user-data"));
             var chunk = Chunk(); store.SaveFootprintSummary(chunk.Summary); store.SaveFootprintSummary(chunk.Summary with { DistanceMeters = 20 });
             var summaries = store.ListFootprints(chunk.Summary.StartedAt, chunk.Summary.EndedAt.AddSeconds(1), 123);

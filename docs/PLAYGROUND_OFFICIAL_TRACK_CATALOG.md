@@ -2,7 +2,7 @@
 
 LazyForza 的官方赛事轨迹来自玩家通过 FH6 官方 UDP Data Out 实际录入。程序提供内置兜底目录，支持独立在线更新。收录范围为 Playground Games 的常规正式赛事。
 
-## 当前目录
+## 日本内置目录
 
 - 目录版本：`2026.12.03.1`
 - 官方赛事：89 条
@@ -55,15 +55,31 @@ dotnet run --project tools\LazyForza.TrackCatalogTool -- export <lazyforza.db> s
 dotnet run --project tools\LazyForza.TrackCatalogTool -- append <snapshot.db> <catalog.json.gz> <YYYY.MM.DD.revision> <track-id> [track-id...]
 ```
 
+## 按世界维护
+
+每份目录只包含同一世界的官方赛道。目录和赛道的 `WorldId` 必须一致，旧目录缺省为日本。三个世界的赛道 ID 全局唯一，名称可跨世界重复，分类继续使用 `Category`。新版目录导入时按赛道 ID 保存英文名，旧库继续使用该世界内唯一的中文名查表。后续修订须保留本世界已有的全部官方路线和分段。相同的版本号可在不同世界分别使用。
+
+| 世界 ID | 清单路径 | 清单版本 | Release 标签 |
+| --- | --- | --- | --- |
+| `fh6-japan` | `track-catalog/v1/manifest.json` | 1 | `official-tracks-<版本>` |
+| `fh6-dlc1` | `track-catalog/v2/dlc1/manifest.json` | 2 | `official-tracks-fh6-dlc1-<版本>` |
+| `fh6-dlc2` | `track-catalog/v2/dlc2/manifest.json` | 2 | `official-tracks-fh6-dlc2-<版本>` |
+
+日本沿用原清单及下载地址，v1 中只允许日本赛道。v2 清单必须带有明确的 `worldId`，上表列出客户端支持的路径，不表示各资源已上线。`export` 和 `append` 仅用于日本。首次生成扩展世界的目录时，从已有对应世界归属的 Live 赛道创建首份快照。
+
+```powershell
+dotnet run --project tools\LazyForza.TrackCatalogTool -- create-world <snapshot.db> <fh6-dlc1|fh6-dlc2> <output.json.gz> <YYYY.MM.DD.revision> <track-id> '<English name>'
+```
+
 ## 独立发布
 
-从两个镜像上一份已验证的目录追加路线路径，提供核对过的英文名。首次发布可使用内置目录作为基础。独立目录保持覆盖已有官方赛道，并保留各赛道的 ID、几何和分段。校对使用者原始数据后运行 `CatalogAudit`。
+从对应世界上一份已验证的目录追加路线，提供核对过的英文名。日本首次发布可使用内置目录作为基础。校对使用者原始数据后运行 `CatalogAudit`。
 
 ```powershell
 dotnet run --project tools\LazyForza.TrackCatalogTool -- append-online <snapshot.db> <published-base.json.gz> <next.json.gz> <YYYY.MM.DD.revision> <track-id> '<English name>'
 dotnet run --project tools\LazyForza.TrackCatalogTool -- prepare-release <next.json.gz> <output-directory>
 ```
 
-将生成的 `PlaygroundOfficialTracks.json.gz` 上传到配套仓库 `Laz22y/LazyForza.Components` 两端的 `official-tracks-<目录版本>` Release。验证两端匿名下载的大小与 SHA-256 均匹配后，再把生成的 `manifest.json` 同步到两端 `main` 的 `track-catalog/v1/manifest.json`。已发布版本的附件保持固定，修订另用新版本号。
+将生成的 `PlaygroundOfficialTracks.json.gz` 上传到配套仓库 `Laz22y/LazyForza.Components` 两端与上表对应的 Release。验证两端匿名下载的大小与 SHA-256 均匹配后，再把生成的 `manifest.json` 同步到两端 `main` 的对应清单路径。已发布版本的附件保持固定，修订另用新版本号。
 
-客户端启动时检查两端清单，采用较新的有效版本。用户确认后下载附件，校验并原子写入数据目录 `Cache/official-tracks.zip`。下次启动在构造圈速模块前，通过同一个 SQLite 事务导入赛道和英文名称并记录目录版本。下载或导入失败可继续使用已安装目录。已安装的较新目录优先于内置快照，旧客户端随程序版本读取其内置目录。
+客户端启动时只检查已启用世界的两端清单。每个世界独立选择较新的有效版本，分别保存已应用、已忽略和待重启的版本。用户确认一次即可下载多份更新。日本缓存为 `Cache/official-tracks.zip`，两个扩展世界分别为 `Cache/official-tracks.fh6-dlc1.zip` 和 `Cache/official-tracks.fh6-dlc2.zip`，新修订原子替换对应文件。下次启动在构造圈速模块前，按世界各用一个 SQLite 事务导入赛道和英文名称并记录目录版本。下载或导入失败可继续使用已安装目录。已安装的较新目录优先于内置快照，旧客户端随程序版本读取其内置目录。

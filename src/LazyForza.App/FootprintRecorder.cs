@@ -78,7 +78,7 @@ internal sealed class FootprintRecorder(ITelemetryFeed feed, LazyForzaStore stor
     }
     private async Task RunAsync(CancellationToken token)
     {
-        var accumulator = new FootprintAccumulator("fh6-japan");
+        var accumulator = new FootprintAccumulator(store.DrivingWorldId);
         var checkpoint = DateTimeOffset.UtcNow;
         var epoch = Interlocked.Read(ref configurationEpoch);
         try

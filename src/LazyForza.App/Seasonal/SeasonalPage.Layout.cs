@@ -11,20 +11,42 @@ public sealed partial class SeasonalPage
     private const double CompactWidth = 826;
     private const double NarrowWidth = 630;
     private const double ActivityGap = 14;
-    private const int StuntColumns = 3;
-    private const int OnlineColumns = 3;
-    private const double StuntTileWidth = 234;
-    private const double OnlineTileWidth = 300;
+    private readonly Canvas header = new();
     private readonly Canvas heading = new();
     private readonly Grid seasonCountdown = new();
     private readonly UniformGrid rewardCells = new();
-    private readonly Grid monthlyCells = new();
+    private readonly Grid activityColumns = new();
+    private readonly StackPanel eventsColumn = new();
+    private readonly StackPanel challengesColumn = new();
     private SeasonSelector tabs = null!;
     private SeasonalSeriesButton history = null!;
     private SeasonalPicker unitPicker = null!;
     private PreviewCard rewards = null!;
-    private PreviewCard monthlyRivals = null!;
     private double boardWidth = WideWidth;
+
+    private void BuildLayout()
+    {
+        layout.Children.Add(header);
+        for (var i = 0; i < 3; i++) activityColumns.ColumnDefinitions.Add(new());
+        activityColumns.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        activityColumns.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        activityColumns.Children.Add(eventsColumn);
+        activityColumns.Children.Add(challengesColumn);
+        layout.Children.Add(activityColumns);
+        AddRegions(eventsColumn, "races", "stunts", "online", "extras");
+        AddRegions(challengesColumn, "weekly", "daily");
+        AddRegions(layout, "rivals", "badges");
+    }
+
+    private void AddRegions(Panel parent, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var region = new ContentRegion { Margin = new(0, 0, 0, ActivityGap) };
+            regions.Add(name, region);
+            parent.Children.Add(region);
+        }
+    }
 
     internal ScrollViewer CreateViewport()
     {
@@ -95,95 +117,12 @@ public sealed partial class SeasonalPage
         completionProgressRail.Width = narrow ? 36 : 75;
         Position(completionToolbar, 0, rewardsY + rewardsHeight + 10, boardWidth, 42);
 
-        var top = rewardsY + rewardsHeight + 60;
-        var eventWidth = wide ? CompactWidth : boardWidth;
-        var eventBottom = ArrangeEvents(eventWidth, top, narrow);
-        var challengeX = wide ? 846 : 0;
-        var challengeWidth = wide ? 451 : boardWidth;
-        var challengeTop = wide ? top : eventBottom;
-        Position(regions["weekly"], challengeX, challengeTop, challengeWidth, 189);
-        Position(regions["daily"], challengeX, challengeTop + 201, challengeWidth, 457);
-
-        ArrangeMonthlyRivals(wide);
-        var monthlyY = Math.Max(eventBottom, challengeTop + 678);
-        var monthlyHeight = wide ? 99 : 184;
-        Position(monthlyRivals, 0, monthlyY, boardWidth, monthlyHeight);
-        layout.Height = monthlyY + monthlyHeight + 20;
-    }
-
-    private double ArrangeEvents(double width, double top, bool narrow)
-    {
-        var y = top;
-        if (regions.TryGetValue("trial", out var feature))
-        {
-            var featuredWidth = narrow || !regions.ContainsKey("championship-1") ? width : 399;
-            Position(feature, 0, y + 9, featuredWidth, 273);
-            var championshipX = narrow ? 0 : featuredWidth + 11;
-            var championshipY = narrow ? y + 282 + ActivityGap : y + 9;
-            var raceGap = narrow ? ActivityGap : 9;
-            championshipY = Place("championship-1", championshipX, championshipY, width - championshipX, 132, raceGap);
-            championshipY = Place("championship-2", championshipX, championshipY, width - championshipX, 132, raceGap);
-            y = Math.Max(y + 282 + ActivityGap, championshipY);
-        }
-        PlaceSection("stunts", Math.Min(board.Events.Count(IsStunt), StuntColumns), StuntColumns, StuntTileWidth, 98);
-        PlaceSection("online", board.Events.Count(IsOnline), OnlineColumns, OnlineTileWidth, 124);
-
-        if (regions.ContainsKey("extra-1") && !narrow)
-        {
-            var extraWidth = (width - 20) / 2;
-            Place("extra-0", 0, y, extraWidth, 116, ActivityGap);
-            y = Place("extra-1", extraWidth + 20, y, extraWidth, 116, ActivityGap);
-        }
-        else
-        {
-            y = Place("extra-0", 0, y, width, 116, ActivityGap);
-            y = Place("extra-1", 0, y, width, 116, ActivityGap);
-        }
-        return y;
-
-        double Place(string id, double x, double cardY, double cardWidth, double cardHeight, double gap)
-        {
-            if (!regions.TryGetValue(id, out var region)) return cardY;
-            Position(region, x, cardY, cardWidth, cardHeight);
-            return cardY + cardHeight + gap;
-        }
-
-        void PlaceSection(string id, int tileCount, int maxColumns, double minimumWidth, double rowHeight)
-        {
-            if (tileCount == 0) return;
-            var columns = ActivityTiles.ColumnsFor(width - 42, tileCount, maxColumns, minimumWidth);
-            var rows = (tileCount + columns - 1) / columns;
-            y = Place(id, 0, y, width, 62 + rows * rowHeight, ActivityGap);
-        }
-    }
-
-    private void ArrangeMonthlyRivals(bool wide)
-    {
-        monthlyCells.RowDefinitions.Clear();
-        monthlyCells.ColumnDefinitions.Clear();
-        if (wide)
-        {
-            foreach (var width in new[] { english ? 218.0 : 170.0, 290, 290, 240, english ? 219 : 267 })
-                monthlyCells.ColumnDefinitions.Add(new() { Width = new(width, GridUnitType.Star) });
-        }
-        else
-        {
-            monthlyCells.ColumnDefinitions.Add(new());
-            monthlyCells.ColumnDefinitions.Add(new());
-            monthlyCells.RowDefinitions.Add(new() { Height = new(36) });
-            monthlyCells.RowDefinitions.Add(new());
-            monthlyCells.RowDefinitions.Add(new() { Height = new(37) });
-        }
-
-        for (var i = 0; i < monthlyCells.Children.Count; i++)
-        {
-            var child = monthlyCells.Children[i];
-            Grid.SetColumnSpan(child, !wide && i == 0 ? 2 : 1);
-            Grid.SetColumn(child, wide ? i : i == 0 ? 0 : (i - 1) % 2);
-            Grid.SetRow(child, wide ? 0 : (i + 1) / 2);
-            if (child is Border rival)
-                rival.BorderThickness = new(!wide && i == 1 ? 0 : 1, 0, 0, 0);
-        }
+        header.Height = rewardsY + rewardsHeight + 62;
+        activityColumns.ColumnDefinitions[0].Width = new(wide ? CompactWidth : boardWidth);
+        activityColumns.ColumnDefinitions[1].Width = new(wide ? 20 : 0);
+        activityColumns.ColumnDefinitions[2].Width = new(wide ? 1 : 0, GridUnitType.Star);
+        Grid.SetRow(challengesColumn, wide ? 0 : 1);
+        Grid.SetColumn(challengesColumn, wide ? 2 : 0);
     }
 
     private static void Position(FrameworkElement element, double x, double y, double width, double height)
@@ -205,12 +144,6 @@ public sealed partial class SeasonalPage
         protected override Size MeasureOverride(Size constraint)
         {
             Columns = ColumnsFor(constraint.Width, Children.Count, maxColumns, minimumWidth);
-            for (var i = 0; i < Children.Count; i++)
-            {
-                var cell = (Border)Children[i];
-                cell.BorderThickness = new(i % Columns == 0 ? 0 : 1, i < Columns ? 0 : 1, 0, 0);
-                cell.Padding = new(0, i < Columns ? 0 : 6, 0, 0);
-            }
             return base.MeasureOverride(constraint);
         }
     }

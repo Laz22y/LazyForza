@@ -4,7 +4,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
-using System.Windows.Threading;
 
 namespace LazyForza.Seasonal;
 
@@ -101,56 +100,14 @@ internal static class Visuals
         transform.BeginAnimation(TranslateTransform.YProperty, animation);
         element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(400)) { BeginTime = TimeSpan.FromMilliseconds(delay) });
     }
-}
 
-internal sealed class MotionSlot : ContentRegion
-{
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private Func<int, UIElement> factory;
-    private int count;
-    private readonly HashSet<object> pauseOwners = [];
-    private double elapsed;
-    private int requestedIndex;
-    public int Index { get; private set; }
-    public UIElement? PauseTarget { get; set; }
-    public bool PauseAtCard { get; set; }
-    public bool AutoRotate { get; private set; }
-    internal double Elapsed => elapsed;
-    public event Action<int>? Changed;
-    public MotionSlot(int count, Func<int, UIElement> factory, int selected = 0, bool autoRotate = true)
+    internal static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
-        this.count = count; this.factory = factory; AutoRotate = autoRotate; Index = requestedIndex = selected; ClipToBounds = true;
-        Show(factory(Index));
-        timer.Tick += (_, _) => AdvanceRotation(timer.Interval);
-        Loaded += (_, _) =>
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
         {
-            if (PauseAtCard) for (DependencyObject? parent = VisualTreeHelper.GetParent(this); parent != null; parent = VisualTreeHelper.GetParent(parent))
-                if (parent is PreviewCard card) { PauseTarget = card; break; }
-            if (AutoRotate && count > 1) timer.Start();
-        };
-        Unloaded += (_, _) => timer.Stop();
-    }
-    public void Hold(object owner, bool active)
-    {
-        if (active) pauseOwners.Add(owner);
-        else pauseOwners.Remove(owner);
-    }
-    internal void AdvanceRotation(TimeSpan duration)
-    {
-        if (!AutoRotate || count < 2 || !IsLoaded || IsChanging || pauseOwners.Count > 0 || IsMouseOver || IsKeyboardFocusWithin || PauseTarget?.IsMouseOver == true || PauseTarget?.IsKeyboardFocusWithin == true || !SystemParameters.ClientAreaAnimation) return;
-        elapsed += Math.Max(0, duration.TotalSeconds);
-        if (elapsed >= 7) Select((Index + 1) % count);
-    }
-    public void Select(int index)
-    {
-        if (index < 0 || index >= count || index == requestedIndex) return;
-        elapsed = 0; requestedIndex = index;
-        Show(factory(index), () => { Index = index; Changed?.Invoke(Index); });
-    }
-    internal void Adopt(MotionSlot next)
-    {
-        timer.Stop(); factory = next.factory; count = next.count; AutoRotate = next.AutoRotate; elapsed = 0; requestedIndex = next.requestedIndex;
-        Show(next.TakeContent(), () => { Index = next.Index; Changed?.Invoke(Index); });
-        if (IsLoaded && AutoRotate && count > 1) timer.Start();
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var nested in Descendants(child)) yield return nested;
+        }
     }
 }

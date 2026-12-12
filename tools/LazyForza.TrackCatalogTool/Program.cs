@@ -20,6 +20,8 @@ return args[0].ToLowerInvariant() switch
         RankPrefix(args[1], targetId),
     "export" when args.Length >= 4 => Export(args[1], args[2], args[3]),
     "append" when args.Length >= 5 => Append(args[1], args[2], args[3], args[4..].Select(Guid.Parse).ToArray()),
+    "create-world" when args.Length == 7 => Append(args[1], args[3], args[4], [Guid.Parse(args[5])],
+        new("0.0.0.0", DateTimeOffset.UtcNow, "fh6_udp_live", []) { WorldId = TrackWorld.Require(args[2]) }, args[6]),
     "append-online" when args.Length == 7 => Append(args[1], args[3], args[4], [Guid.Parse(args[5])], ReadUpdateFile(args[2]), args[6]),
     "prepare-release" when args.Length == 3 => PrepareRelease(args[1], args[2]),
     "verify" => Verify(args[1]),
@@ -68,7 +70,7 @@ static int RankPrefix(string databasePath, Guid targetId)
     var target = store.LoadTrack(targetId)?.Track
         ?? throw new InvalidOperationException($"Target track {targetId} was not found.");
     var targetPrefix = Prefix(target.Points, 350);
-    var ranked = store.ListTracks("fh6_udp_live")
+    var ranked = store.ListTracks("fh6_udp_live", target.WorldId)
         .Select(summary => (Summary: summary, Track: store.LoadTrack(summary.Id)?.Track))
         .Where(item => item.Track is not null)
         .Select(item => (
@@ -119,7 +121,7 @@ static int Export(string databasePath, string outputPath, string catalogVersion)
             nameof(catalogVersion));
 
     using var store = new LazyForzaStore(databasePath);
-    var entries = store.ListTracks("fh6_udp_live")
+    var entries = store.ListTracks("fh6_udp_live", TrackWorld.Japan)
         .Select(summary => store.LoadTrack(summary.Id)
             ?? throw new InvalidOperationException($"Track {summary.Id} could not be loaded."))
         .Select(loaded =>
@@ -176,6 +178,7 @@ static int Append(string databasePath, string outputPath, string catalogVersion,
     {
         if (entries.Any(entry => entry.Track.Id == id)) throw new InvalidOperationException($"Track already exists: {id}");
         var saved = store.LoadTrack(id) ?? throw new InvalidOperationException($"Track not found: {id}");
+        if (saved.Track.WorldId != existing.WorldId) throw new InvalidDataException("Cannot mix track worlds.");
         if (saved.Track.Source != "fh6_udp_live" || saved.Track.IsRecordOnly || saved.Track.TimingKind != TrackTimingKind.GameEvent)
             throw new InvalidOperationException("Only explicitly selected, enrolled live game routes can enter the official catalog.");
         var (category, name) = ResolveOfficialIdentity(saved.Track);
@@ -212,7 +215,8 @@ static int PrepareRelease(string catalogPath, string outputDirectory)
     var fileName = "PlaygroundOfficialTracks.json.gz";
     var manifest = new
     {
-        schemaVersion = 1,
+        schemaVersion = catalog.WorldId == TrackWorld.Japan ? 1 : 2,
+        worldId = catalog.WorldId,
         version = catalog.Version,
         trackCount = catalog.Tracks.Count,
         bytes = gzip.Length,
@@ -221,7 +225,8 @@ static int PrepareRelease(string catalogPath, string outputDirectory)
     File.WriteAllBytes(Path.Combine(outputDirectory, fileName), gzip);
     File.WriteAllText(Path.Combine(outputDirectory, "manifest.json"),
         JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
-    Console.WriteLine($"Prepared official-tracks-{catalog.Version}: {catalog.Tracks.Count} tracks, {fileName}, SHA-256 {manifest.sha256}");
+    var tag = catalog.WorldId == TrackWorld.Japan ? "official-tracks" : $"official-tracks-{catalog.WorldId}";
+    Console.WriteLine($"Prepared {tag}-{catalog.Version}: {catalog.Tracks.Count} tracks, {fileName}, SHA-256 {manifest.sha256}");
     return 0;
 }
 
@@ -250,6 +255,7 @@ static int Verify(string inputPath)
         .ToArray();
     var invalidTracks = document.Tracks
         .Where(entry =>
+            entry.Track.WorldId != document.WorldId || !TrackWorld.IsKnown(document.WorldId) ||
             entry.Track.CatalogKind != TrackCatalogKind.PlaygroundOfficial ||
             string.IsNullOrWhiteSpace(entry.Track.Category) ||
             entry.Track.Points.Count < 4 ||
@@ -295,6 +301,7 @@ static void Usage()
     Console.Error.WriteLine("  LazyForza.TrackCatalogTool rank-prefix <lazyforza.db> <track-id>");
     Console.Error.WriteLine("  LazyForza.TrackCatalogTool export <lazyforza.db> <catalog.json.gz> <YYYY.MM.DD.revision>");
     Console.Error.WriteLine("  LazyForza.TrackCatalogTool append <snapshot.db> <catalog.json.gz> <YYYY.MM.DD.revision> <track-id> [track-id...]");
+    Console.Error.WriteLine("  LazyForza.TrackCatalogTool create-world <snapshot.db> <fh6-dlc1|fh6-dlc2> <output.json.gz> <YYYY.MM.DD.revision> <track-id> <english-name>");
     Console.Error.WriteLine("  LazyForza.TrackCatalogTool append-online <snapshot.db> <published-base.json.gz> <output.json.gz> <YYYY.MM.DD.revision> <track-id> <english-name>");
     Console.Error.WriteLine("  LazyForza.TrackCatalogTool prepare-release <catalog.json.gz> <output-directory>");
     Console.Error.WriteLine("  LazyForza.TrackCatalogTool verify <catalog.json.gz>");

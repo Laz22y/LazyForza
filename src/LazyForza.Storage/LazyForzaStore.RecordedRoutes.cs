@@ -5,13 +5,13 @@ namespace LazyForza.Storage;
 
 public sealed partial class LazyForzaStore
 {
-    public IReadOnlyList<Guid> RemoveEmptyRecordedRoutes(string? source = null)
+    public IReadOnlyList<Guid> RemoveEmptyRecordedRoutes(string? source = null, string? worldId = null)
     {
         lock (lapLibraryGate)
         {
             var pending = LoadPendingLapCaptures(source).Where(capture => capture.ReferenceTrack is not null)
                 .Select(capture => capture.ReferenceTrack!.Id).ToHashSet();
-            var empty = ListTracks(source).Where(track => track.IsRecordOnly && track.Laps == 0 && !pending.Contains(track.Id))
+            var empty = ListTracks(source, worldId).Where(track => track.IsRecordOnly && track.Laps == 0 && !pending.Contains(track.Id))
                 .Select(track => track.Id).ToArray();
             database.ExecuteTransaction(empty.Select(id => $"DELETE FROM TrackTemplates WHERE Id={Quote(id.ToString())};"));
             return empty;
@@ -38,6 +38,7 @@ public sealed partial class LazyForzaStore
         {
             if (LoadTrack(source.Id) is not { Track.IsRecordOnly: true } current ||
                 LoadTrack(destination.Id) is not { } target || source.Id == destination.Id || source.Source != destination.Source ||
+                current.Track.WorldId != target.Track.WorldId || source.WorldId != current.Track.WorldId || destination.WorldId != target.Track.WorldId ||
                 target.Track.TimingKind != TrackTimingKind.GameEvent || current.Track.TimingKind != TrackTimingKind.GameEvent ||
                 LapTrackRevision.Create(current.Track) != LapTrackRevision.Create(source) ||
                 LapTrackRevision.Create(target.Track) != LapTrackRevision.Create(destination))
@@ -93,12 +94,14 @@ public sealed partial class LazyForzaStore
     {
         lock (lapLibraryGate)
         {
+            if (capture.WorldId != track.WorldId || lap.TrackId != track.Id)
+                throw new InvalidOperationException("记录与路线不属于同一世界或赛道。");
             SavePendingLapCapture(capture);
             var commands = new List<string>();
             if (LoadLapsByIds([lap.Id]).Count == 0)
             {
                 if (LoadTrack(track.Id) is not { } saved) commands.Add(BuildTrackSql(track, sectors));
-                else if (LapTrackRevision.Create(saved.Track) != lap.TrackRevision)
+                else if (saved.Track.WorldId != track.WorldId || LapTrackRevision.Create(saved.Track) != lap.TrackRevision)
                     throw new InvalidOperationException("记录的路线版本与本地路线不一致。");
                 commands.Add(BuildLapSql(lap));
             }

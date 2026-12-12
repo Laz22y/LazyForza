@@ -39,19 +39,19 @@ public partial class App : Application
             window.Dispatcher.BeginInvoke(new Action(async () =>
             {
                 await Task.Delay(1600);
-                RoutePreviewButton? routes = null;
+                PreviewCard? routeCard = null;
                 Popup? pickerPopup = null;
                 SeasonalSeriesGallery? history = null;
                 var routesArg = Array.IndexOf(e.Args, "--routes");
                 if (routesArg >= 0 && routesArg + 1 < e.Args.Length && int.TryParse(e.Args[routesArg + 1], out var routeIndex) && routeIndex >= 0)
                 {
-                    routes = RoutePreviewButton.Descendants(window.DesignRoot).OfType<RoutePreviewButton>().ElementAtOrDefault(routeIndex);
-                    routes?.Open();
-                    await Task.Delay(250);
+                    routeCard = Visuals.Descendants(window.Page).OfType<PreviewCard>()
+                        .Where(card => Visuals.Descendants(card).OfType<FrameworkElement>().Any(element => element.Name == "SeasonalRaceRoutes"))
+                        .ElementAtOrDefault(routeIndex);
                 }
                 else if (e.Args.Contains("--units-menu"))
                 {
-                    var picker = RoutePreviewButton.Descendants(window.DesignRoot).OfType<SeasonalPicker>().Single(p => p.Name == "UnitPicker");
+                    var picker = Visuals.Descendants(window.DesignRoot).OfType<SeasonalPicker>().Single(p => p.Name == "UnitPicker");
                     picker.IsDropDownOpen = true;
                     pickerPopup = picker.Template.FindName("PART_Popup", picker) as Popup;
                     await Task.Delay(250);
@@ -78,7 +78,7 @@ public partial class App : Application
                         var windowEncoder = new PngBitmapEncoder(); windowEncoder.Frames.Add(BitmapFrame.Create(actual));
                         using var actualStream = File.Create(Path.Combine(directory, "window-wpf.png")); windowEncoder.Save(actualStream);
                     }
-                    if ((routes?.PopupContent ?? history?.Surface ?? pickerPopup?.Child as FrameworkElement) is { IsVisible: true } detail)
+                    if (((FrameworkElement?)routeCard ?? history?.Surface ?? pickerPopup?.Child as FrameworkElement) is { IsVisible: true } detail)
                     {
                         detail.UpdateLayout();
                         var detailName = history is not null ? "history" : pickerPopup is not null ? "units" : "routes";
@@ -90,7 +90,6 @@ public partial class App : Application
                         using var detailStream = File.Create(Path.Combine(detailDirectory, detailName + "-wpf.png")); detailEncoder.Save(detailStream);
                     }
                 }, DispatcherPriority.Render);
-                routes?.Close();
                 history?.Close();
                 window.Close();
             }), DispatcherPriority.ApplicationIdle);

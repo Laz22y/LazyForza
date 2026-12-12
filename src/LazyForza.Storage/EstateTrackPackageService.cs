@@ -176,6 +176,8 @@ public sealed class EstateTrackPackageService
         var archive = ReadArchive(packagePath, cancellationToken);
         if (store.LoadTrack(archive.Payload.Track.Id) is { } existing)
         {
+            if (existing.Track.WorldId != archive.Payload.Track.WorldId)
+                throw new InvalidDataException("地产赛道 ID 已用于其他世界。");
             if (replaceExisting)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -311,7 +313,11 @@ public sealed class EstateTrackPackageService
                 definition.Pit
             }
         };
-        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(canonical, JsonOptions)));
+        // Keep the original Japan fingerprint byte-for-byte for existing packages and hosted races.
+        var bytes = track.WorldId == TrackWorld.Japan
+            ? JsonSerializer.SerializeToUtf8Bytes(canonical, JsonOptions)
+            : JsonSerializer.SerializeToUtf8Bytes(new { track.WorldId, Geometry = canonical }, JsonOptions);
+        return Convert.ToHexString(SHA256.HashData(bytes));
     }
 
     private static void ValidatePayload(EstateTrackPackagePayload payload)
@@ -321,7 +327,7 @@ public sealed class EstateTrackPackageService
         if (track.Id == Guid.Empty || definition.TrackId != track.Id ||
             payload.Sectors.Any(sector => sector.TrackId != track.Id))
             throw new InvalidDataException("地产环道的赛道标识不一致。");
-        if (track.TimingKind != TrackTimingKind.EstateGeometry || track.LayoutKind != TrackLayoutKind.Circuit)
+        if (!TrackWorld.IsKnown(track.WorldId) || track.TimingKind != TrackTimingKind.EstateGeometry || track.LayoutKind != TrackLayoutKind.Circuit)
             throw new InvalidDataException("文件不是地产环道赛道。");
         if (string.IsNullOrWhiteSpace(track.Name) || string.IsNullOrWhiteSpace(definition.MapName) ||
             string.IsNullOrWhiteSpace(definition.MapRevision))

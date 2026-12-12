@@ -190,7 +190,7 @@ public static class LapAnalysisExchangeFile
         Guid id, int direction, int schema, IReadOnlyList<LapRecord> laps)
     {
         if (route is null && sectors is null) return;
-        if (route is null || sectors is null || route.Id != id || route.Direction != direction ||
+        if (route is null || sectors is null || !TrackWorld.IsKnown(route.WorldId) || route.Id != id || route.Direction != direction ||
             route.TimingKind != TrackTimingKind.GameEvent || route.CatalogKind != TrackCatalogKind.UserCustom ||
             route.Points is null || route.Points.Count is < 4 or > 100_000 ||
             !double.IsFinite(route.LengthMeters) || route.LengthMeters <= 0 ||
